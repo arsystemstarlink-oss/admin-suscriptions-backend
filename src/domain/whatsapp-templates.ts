@@ -12,13 +12,11 @@ const TEMPLATE_VARIABLES = {
   amount: { description: 'monto formateado', sample: 'USD 50,00', scope: 'body' },
   dueDate: { description: 'fecha de vencimiento', sample: '2026-12-15', scope: 'body' },
   daysBefore: { description: 'días antes del vencimiento', sample: '3', scope: 'body' },
-  periodLabel: { description: 'período facturado', sample: 'Diciembre 2026', scope: 'body' },
-  coveredUntil: { description: 'fecha hasta la que queda cubierto', sample: '15 ene 2027', scope: 'body' },
-  serviceStatus: { description: 'estado del servicio tras el pago', sample: 'Activo', scope: 'body' },
   portalSlug: { description: 'enlace del portal del negocio', sample: 'internet-los-andes', scope: 'button' },
 } as const;
 
 export type WhatsAppTemplateVariable = keyof typeof TEMPLATE_VARIABLES;
+export const WHATSAPP_TEMPLATE_VARIABLE_KEYS = Object.keys(TEMPLATE_VARIABLES) as WhatsAppTemplateVariable[];
 /** `organizationName` y `portalSlug` los pone el servidor: quien envía no puede falsificarlos. */
 export type WhatsAppTemplateContext = Partial<Record<WhatsAppTemplateVariable, string>>;
 
@@ -127,36 +125,6 @@ const TEMPLATES = {
     maxBodyLength: 1024,
     samples: { dueDate: '15 dic 2026' },
   },
-  overdueReminder: {
-    label: 'Recordatorio de deuda vencida',
-    templateName: 'cobranza_deuda_vencida_boton',
-    defaultBody:
-      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* por *{{4}}* venció el *{{5}}* y sigue pendiente.\n\n_Regulariza hoy para evitar la suspensión._ Puedes reportar tu pago con el botón.',
-    variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate', 'portalSlug'],
-    platform: {
-      defaultBody:
-        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* por *{{4}}* venció el *{{5}}* y sigue pendiente.\n\n_Regulariza hoy para evitar la suspensión._ Puedes reportar tu pago con el botón.',
-      variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate', 'portalSlug'],
-    },
-    maxBodyLength: 640,
-    samples: { dueDate: '15 dic 2026' },
-    button: { title: PORTAL_BUTTON_TITLE, urlTemplate: PORTAL_PATH_TEMPLATE, variable: 'portalSlug' },
-    requiredWhen: (rules) => rules.overdueReminderEnabled,
-  },
-  overdueReminderNoButton: {
-    label: 'Recordatorio de deuda vencida (sin botón)',
-    templateName: 'cobranza_deuda_vencida_sin_boton',
-    defaultBody:
-      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* por *{{4}}* venció el *{{5}}* y sigue pendiente.\n\n_Regulariza hoy para evitar la suspensión._ Puedes reportar tu pago respondiendo a este mensaje.',
-    variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate'],
-    platform: {
-      defaultBody:
-        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* por *{{4}}* venció el *{{5}}* y sigue pendiente.\n\n_Regulariza hoy para evitar la suspensión._ Puedes reportar tu pago respondiendo a este mensaje.',
-      variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate'],
-    },
-    maxBodyLength: 1024,
-    samples: { dueDate: '15 dic 2026' },
-  },
   suspensionNoticeV2: {
     label: 'Aviso de suspensión',
     templateName: 'cobranza_suspension_boton',
@@ -186,54 +154,6 @@ const TEMPLATES = {
     },
     maxBodyLength: 1024,
     samples: { dueDate: '15 dic 2026' },
-  },
-  paymentConfirmation: {
-    label: 'Confirmación de pago',
-    templateName: 'cobranza_pago_confirmado_boton',
-    defaultBody:
-      'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Puedes ver tu cuenta con el botón.',
-    variables: [
-      'clientName',
-      'organizationName',
-      'amount',
-      'periodLabel',
-      'serviceCode',
-      'serviceStatus',
-      'coveredUntil',
-      'portalSlug',
-    ],
-    platform: {
-      defaultBody:
-        'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Puedes ver tu cuenta con el botón.',
-      variables: [
-        'clientName',
-        'organizationName',
-        'amount',
-        'periodLabel',
-        'serviceCode',
-        'serviceStatus',
-        'coveredUntil',
-        'portalSlug',
-      ],
-    },
-    maxBodyLength: 640,
-    samples: { periodLabel: 'Diciembre 2026', coveredUntil: '15 ene 2027' },
-    button: { title: PORTAL_BUTTON_TITLE, urlTemplate: PORTAL_PATH_TEMPLATE, variable: 'portalSlug' },
-    requiredWhen: (rules) => rules.paymentConfirmationEnabled,
-  },
-  paymentConfirmationNoButton: {
-    label: 'Confirmación de pago (sin botón)',
-    templateName: 'cobranza_pago_confirmado_sin_boton',
-    defaultBody:
-      'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Si tienes dudas, responde a este mensaje.',
-    variables: ['clientName', 'organizationName', 'amount', 'periodLabel', 'serviceCode', 'serviceStatus', 'coveredUntil'],
-    platform: {
-      defaultBody:
-        'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Si tienes dudas, responde a este mensaje.',
-      variables: ['clientName', 'organizationName', 'amount', 'periodLabel', 'serviceCode', 'serviceStatus', 'coveredUntil'],
-    },
-    maxBodyLength: 1024,
-    samples: { periodLabel: 'Diciembre 2026', coveredUntil: '15 ene 2027' },
   },
   reminder: {
     label: 'Recordatorio anterior',
@@ -281,6 +201,14 @@ const TEMPLATES = {
 
 export type WhatsAppTemplateKey = keyof typeof TEMPLATES;
 
+/** Tipos retirados que pueden seguir apareciendo en el historial guardado. */
+export type WhatsAppNotificationType =
+  | WhatsAppTemplateKey
+  | 'overdueReminder'
+  | 'overdueReminderNoButton'
+  | 'paymentConfirmation'
+  | 'paymentConfirmationNoButton';
+
 export const WHATSAPP_TEMPLATE_CATALOG: Record<WhatsAppTemplateKey, WhatsAppTemplateDefinition> = TEMPLATES;
 
 /** Las tres plantillas anteriores: solo se envían como respaldo. */
@@ -295,9 +223,7 @@ export function isLegacyTemplate(key: WhatsAppTemplateKey): boolean {
 export type WhatsAppNotificationCategory =
   | 'reminder'
   | 'dueDateWarning'
-  | 'overdueReminder'
-  | 'suspensionNotice'
-  | 'paymentConfirmation';
+  | 'suspensionNotice';
 
 interface WhatsAppNotificationCategoryDefinition {
   label: string;
@@ -328,12 +254,6 @@ export const WHATSAPP_NOTIFICATION_CATEGORIES: Record<
     legacyKey: 'dueDateWarning',
     requiredWhen: (rules) => rules.dueDateWarningEnabled,
   },
-  overdueReminder: {
-    label: 'Recordatorio de deuda vencida',
-    buttonKey: 'overdueReminder',
-    noButtonKey: 'overdueReminderNoButton',
-    requiredWhen: (rules) => rules.overdueReminderEnabled,
-  },
   suspensionNotice: {
     label: 'Aviso de suspensión',
     buttonKey: 'suspensionNoticeV2',
@@ -341,15 +261,9 @@ export const WHATSAPP_NOTIFICATION_CATEGORIES: Record<
     legacyKey: 'suspensionNotice',
     requiredWhen: (rules) => rules.suspensionNoticeEnabled,
   },
-  paymentConfirmation: {
-    label: 'Confirmación de pago',
-    buttonKey: 'paymentConfirmation',
-    noButtonKey: 'paymentConfirmationNoButton',
-    requiredWhen: (rules) => rules.paymentConfirmationEnabled,
-  },
 };
 
-/** Las diez plantillas que se piden a Meta: cinco avisos con y sin botón. */
+/** Las seis plantillas que se preparan para crear manualmente en Meta: tres avisos con y sin botón. */
 export const WHATSAPP_CURRENT_TEMPLATE_KEYS: WhatsAppTemplateKey[] = Object.values(
   WHATSAPP_NOTIFICATION_CATEGORIES
 ).flatMap((category) => [category.buttonKey, category.noButtonKey]);
@@ -370,11 +284,10 @@ export function resolveTemplateCategory(key: WhatsAppTemplateKey): WhatsAppNotif
   if (key === 'dueDateWarning' || key === 'dueDateWarningV2' || key === 'dueDateWarningV2NoButton') {
     return 'dueDateWarning';
   }
-  if (key === 'overdueReminder' || key === 'overdueReminderNoButton') return 'overdueReminder';
   if (key === 'suspensionNotice' || key === 'suspensionNoticeV2' || key === 'suspensionNoticeV2NoButton') {
     return 'suspensionNotice';
   }
-  return 'paymentConfirmation';
+  throw new Error(`Unknown WhatsApp template key: ${key}`);
 }
 
 /**
@@ -420,11 +333,16 @@ export function getPortalBaseUrl(): string | undefined {
 }
 
 /** `https://arsystem.org/consulta/{{8}}` para la variable de botón de esa plantilla. */
-export function resolveTemplateButtonUrl(key: WhatsAppTemplateKey): string | undefined {
+export function resolveTemplateButtonUrl(
+  key: WhatsAppTemplateKey,
+  mode: WhatsAppMode = 'own',
+  variables: readonly WhatsAppTemplateVariable[] = getTemplateText(key, mode).variables
+): string | undefined {
   const baseUrl = getPortalBaseUrl();
   const button = getTemplateButton(key);
   if (!baseUrl || !button) return undefined;
-  const variableIndex = getTemplateText(key).variables.indexOf(button.variable) + 1;
+  const variableIndex = variables.indexOf(button.variable) + 1;
+  if (variableIndex === 0) return undefined;
   return `${baseUrl}${button.urlTemplate.replace('{{N}}', `{{${variableIndex}}}`)}`;
 }
 
@@ -470,10 +388,11 @@ export function templateVariableScope(variable: WhatsAppTemplateVariable): 'body
 export function buildTemplateVariables(
   key: WhatsAppTemplateKey,
   context: WhatsAppTemplateContext,
-  mode: WhatsAppMode = 'own'
+  mode: WhatsAppMode = 'own',
+  variables: readonly WhatsAppTemplateVariable[] = getTemplateText(key, mode).variables
 ): Record<string, string> {
   return Object.fromEntries(
-    getTemplateText(key, mode).variables.map((variable, index) => [String(index + 1), context[variable] ?? ''])
+    variables.map((variable, index) => [String(index + 1), context[variable] ?? ''])
   );
 }
 
@@ -481,13 +400,29 @@ export function buildTemplateVariables(
 export function buildTemplateSamples(
   key: WhatsAppTemplateKey,
   mode: WhatsAppMode = 'own',
-  overrides: Partial<Record<WhatsAppTemplateVariable, string>> = {}
+  overrides: Partial<Record<WhatsAppTemplateVariable, string>> = {},
+  variables: readonly WhatsAppTemplateVariable[] = getTemplateText(key, mode).variables
 ): Record<string, string> {
   const definition = WHATSAPP_TEMPLATE_CATALOG[key];
   return Object.fromEntries(
-    getTemplateText(key, mode).variables.map((variable, index) => [
+    variables.map((variable, index) => [
       String(index + 1),
       overrides[variable] ?? definition.samples?.[variable] ?? TEMPLATE_VARIABLES[variable].sample,
     ])
   );
+}
+
+/** Reindexes markers by variable identity, keeping their meaning when a version changes order. */
+export function remapTemplateBody(
+  body: string,
+  fromVariables: readonly WhatsAppTemplateVariable[],
+  toVariables: readonly WhatsAppTemplateVariable[]
+): string {
+  const from = new Map(fromVariables.map((variable, index) => [String(index + 1), variable]));
+  const to = new Map(toVariables.map((variable, index) => [variable, String(index + 1)]));
+  return body.replace(/\{\{(\d+)\}\}/g, (placeholder, position: string) => {
+    const variable = from.get(position);
+    const nextPosition = variable ? to.get(variable) : undefined;
+    return nextPosition ? `{{${nextPosition}}}` : placeholder;
+  });
 }

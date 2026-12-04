@@ -68,11 +68,6 @@ export interface WhatsAppSenderInfo {
   callbackUrl?: string;
 }
 
-export interface TemplateApprovalInfo {
-  status: string;
-  rejectionReason?: string;
-}
-
 export interface TwilioErrorInfo {
   code: number;
   message: string;
@@ -278,38 +273,6 @@ export class WhatsAppService {
     };
     const content = await this.getClient(credentials).content.v1.contents.create(payload as never);
     return content.sid;
-  }
-
-  async submitTemplateForApproval(
-    credentials: TwilioCredentials,
-    contentSid: string,
-    name: string
-  ): Promise<void> {
-    await this.getClient(credentials)
-      .content.v1.contents(contentSid)
-      .approvalCreate.create({ name, category: 'UTILITY' });
-  }
-
-  async fetchTemplateApproval(
-    credentials: TwilioCredentials,
-    contentSid: string
-  ): Promise<TemplateApprovalInfo> {
-    const approval = await this.getClient(credentials)
-      .content.v1.contents(contentSid)
-      .approvalFetch()
-      .fetch();
-    const whatsapp = (approval.whatsapp ?? {}) as unknown as {
-      status?: string;
-      rejection_reason?: string;
-    };
-    return {
-      status: String(whatsapp.status ?? '').toLowerCase(),
-      rejectionReason: whatsapp.rejection_reason || undefined,
-    };
-  }
-
-  async deleteTemplate(credentials: TwilioCredentials, contentSid: string): Promise<void> {
-    await this.getClient(credentials).content.v1.contents(contentSid).remove();
   }
 
   parseIncomingMessage(body: any): WhatsAppReceivedMessage {

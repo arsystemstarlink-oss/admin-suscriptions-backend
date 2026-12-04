@@ -42,13 +42,14 @@ import {
 import {
   assertTwilioCredentialsAccepted,
   checkWhatsAppConnection,
+  activateTemplateWithSid,
   connectInboundWebhook,
   describeWhatsAppError,
   listRecentWhatsAppFailures,
   pickTestTemplate,
-  submitMissingTemplates,
-  submitTemplateForApproval,
-  syncPendingTemplateRequests,
+  prepareMissingTemplateDrafts,
+  prepareTemplateDraft,
+  reviewTemplateDraft,
   toTemplatesResponse,
 } from '../../infrastructure/whatsapp-setup';
 import { isWhatsAppTemplateKey, getPortalBaseUrl, WHATSAPP_TEMPLATE_KEYS } from '../../domain/whatsapp-templates';
@@ -187,8 +188,6 @@ function validateRulesPatch(
   for (const key of [
     'dueDateWarningEnabled',
     'suspensionNoticeEnabled',
-    'overdueReminderEnabled',
-    'paymentConfirmationEnabled',
   ] as const) {
     if (!(key in input)) continue;
     const enabled = input[key];
@@ -370,38 +369,83 @@ router.post('/config/webhooks/connect', async (req: Request, res: Response, next
 
 router.get('/config/templates', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const organization = await syncPendingTemplateRequests(await requireOrganization(req));
-    res.json(toTemplatesResponse(organization));
+    res.json(toTemplatesResponse(await requireOrganization(req)));
   } catch (error) {
     next(error);
   }
 });
 
-router.post('/config/templates/submit-missing', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/config/templates/prepare-missing', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const result = await submitMissingTemplates(await requireOrganization(req));
-    res.status(result.submitted.length > 0 ? 201 : 200).json({
+    const result = await prepareMissingTemplateDrafts(await requireOrganization(req));
+    res.status(result.prepared.length > 0 ? 201 : 200).json({
       ...toTemplatesResponse(result.organization),
-      submitted: result.submitted,
-      failed: result.failed,
+      prepared: result.prepared,
     });
   } catch (error) {
     next(error);
   }
 });
 
-router.post('/config/templates/:key/submit', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/config/templates/:key/prepare', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { key } = req.params;
     if (!isWhatsAppTemplateKey(key)) {
       throw new BusinessError('INVALID_DATA', 'La plantilla indicada no existe.');
     }
-    const organization = await submitTemplateForApproval(
+    const organization = await prepareTemplateDraft(
       await requireOrganization(req),
       key,
-      req.body?.body
+      req.body?.name,
+      req.body?.body,
+      req.body?.variables
     );
     res.status(201).json(toTemplatesResponse(organization));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/config/templates/:key/review', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { key } = req.params;
+    if (!isWhatsAppTemplateKey(key)) {
+      throw new BusinessError('INVALID_DATA', 'La plantilla indicada no existe.');
+    }
+    if (!isRecord(req.body) || (req.body.status !== 'approved' && req.body.status !== 'rejected')) {
+      throw new BusinessError('INVALID_DATA', 'El estado debe ser "approved" o "rejected".');
+    }
+    const rejectionReason = req.body.rejectionReason;
+    if (
+      rejectionReason !== undefined &&
+      (typeof rejectionReason !== 'string' || rejectionReason.length > 500)
+    ) {
+      throw new BusinessError('INVALID_DATA', 'El motivo de rechazo debe ser texto de hasta 500 caracteres.');
+    }
+    const organization = await reviewTemplateDraft(
+      await requireOrganization(req),
+      key,
+      req.body.status,
+      typeof rejectionReason === 'string' ? rejectionReason : undefined
+    );
+    res.json(toTemplatesResponse(organization));
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/config/templates/:key/activate-sid', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { key } = req.params;
+    if (!isWhatsAppTemplateKey(key)) {
+      throw new BusinessError('INVALID_DATA', 'La plantilla indicada no existe.');
+    }
+    const organization = await activateTemplateWithSid(
+      await requireOrganization(req),
+      key,
+      req.body?.contentSid
+    );
+    res.json(toTemplatesResponse(organization));
   } catch (error) {
     next(error);
   }
@@ -429,7 +473,10 @@ router.post('/config/test-message', async (req: Request, res: Response, next: Ne
     const template = pickTestTemplate(
       resolveWhatsAppNotificationConfig(organization),
       resolveWhatsAppMode(organization),
-      usesPlatform ? organization.name : undefined
+      usesPlatform ? organization.name : undefined,
+      typeof req.body?.templateKey === 'string' && isWhatsAppTemplateKey(req.body.templateKey)
+        ? req.body.templateKey
+        : undefined
     );
 
     let messageSid: string;

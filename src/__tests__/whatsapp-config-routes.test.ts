@@ -192,54 +192,92 @@ describe('rutas de configuración de WhatsApp', () => {
       twilio: { accountSid: `AC${'b'.repeat(32)}`, authToken: 'token-de-otra-organizacion', phoneNumber: '+584222222222', enabled: true },
       whatsappNotifications: { rules, templates: {} },
     });
-    const create = jest.spyOn(whatsappService, 'createTextTemplate').mockResolvedValue('HX_new');
-    jest.spyOn(whatsappService, 'submitTemplateForApproval').mockResolvedValue();
-
-    const response = await send('POST', '/config/templates/reminder/submit?organizationId=org_2', {});
+    const response = await send(
+      'POST',
+      '/config/templates/reminder/prepare?organizationId=org_2',
+      { name: 'payment_reminder_new' }
+    );
 
     expect(response.status).toBe(201);
-    expect(create.mock.calls[0][0].accountSid).toBe(ACCOUNT_SID);
     const other = fake.read('organizations', 'org_2') as unknown as Organization;
     expect(other.whatsappNotifications?.templateRequests).toBeUndefined();
+    const current = fake.read('organizations', 'org_1') as unknown as Organization;
+    expect(current.whatsappNotifications?.templateRequests?.reminder).toMatchObject({
+      name: 'payment_reminder_new',
+      status: 'pending',
+    });
   });
 
   describe('plantillas', () => {
-    it('solicita la aprobación y la activa cuando Twilio la aprueba', async () => {
-      jest.spyOn(whatsappService, 'createTextTemplate').mockResolvedValue('HX_new');
-      jest.spyOn(whatsappService, 'submitTemplateForApproval').mockResolvedValue();
-      const approval = jest
-        .spyOn(whatsappService, 'fetchTemplateApproval')
-        .mockResolvedValue({ status: 'received' });
-
-      const submitted = await send('POST', '/config/templates/reminderV2NoButton/submit', {
+    it('prepara para Meta y solo registra/activa en Twilio al confirmar aprobación', async () => {
+      seedOrganization({
+        whatsappNotifications: {
+          rules,
+          templates: { reminderV2NoButton: 'HX_old' },
+        },
+      });
+      const create = jest.spyOn(whatsappService, 'createTextTemplate').mockResolvedValue('HX_new');
+      const prepared = await send('POST', '/config/templates/reminderV2NoButton/prepare', {
+        name: 'payment_reminder_new',
         body: 'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} (plan {{4}}) por {{5}} vence el {{6}}, en {{7}} días. Puedes reportar tu pago respondiendo a este mensaje.',
       });
-      expect(submitted.status).toBe(201);
-      const reminder = (await submitted.json()).templates.find((t: { key: string }) => t.key === 'reminderV2NoButton');
-      expect(reminder).toMatchObject({ activeContentSid: null, request: { status: 'pending' } });
-
-      let listed = await (await send('GET', '/config/templates')).json();
-      expect(listed.templates.find((t: { key: string }) => t.key === 'reminderV2NoButton').activeContentSid).toBeNull();
-
-      approval.mockResolvedValue({ status: 'approved' });
-      listed = await (await send('GET', '/config/templates')).json();
-      expect(listed.templates.find((t: { key: string }) => t.key === 'reminderV2NoButton')).toMatchObject({
-        activeContentSid: 'HX_new',
-        request: { status: 'approved' },
+      expect(prepared.status).toBe(201);
+      let listed = await (await prepared.json()).templates;
+      expect(listed.find((t: { key: string }) => t.key === 'reminderV2NoButton')).toMatchObject({
+        activeContentSid: 'HX_old',
+        defaultName: 'cobranza_recordatorio_sin_boton',
+        request: { name: 'payment_reminder_new', status: 'pending' },
       });
+      expect(listed.find((t: { key: string }) => t.key === 'reminderV2NoButton').request.contentSid).toBeUndefined();
+
+      expect(create).not.toHaveBeenCalled();
+      listed = (await (await send('GET', '/config/templates')).json()).templates;
+      expect(listed.find((t: { key: string }) => t.key === 'reminderV2NoButton').activeContentSid).toBe('HX_old');
+
+      const reviewed = await send('POST', '/config/templates/reminderV2NoButton/review', { status: 'approved' });
+      expect(reviewed.status).toBe(200);
+      listed = (await reviewed.json()).templates;
+      expect(listed.find((t: { key: string }) => t.key === 'reminderV2NoButton')).toMatchObject({
+        activeContentSid: 'HX_new',
+        request: { status: 'approved', contentSid: 'HX_new' },
+      });
+      expect(create).toHaveBeenCalledTimes(1);
       expect((await storedConfig()).templates.reminderV2NoButton).toBe('HX_new');
     });
 
     it.each([
-      ['/config/templates/otra/submit', {}, 'INVALID_DATA'],
-      ['/config/templates/reminder/submit', { body: 'Sin variables.' }, 'INVALID_WHATSAPP_TEMPLATE'],
+      ['/config/templates/otra/prepare', {}, 'INVALID_DATA'],
+      ['/config/templates/reminder/prepare', { name: 'Nombre no válido', body: 'Sin variables.' }, 'INVALID_WHATSAPP_TEMPLATE'],
     ])('rechaza %s', async (path, body, code) => {
       const create = jest.spyOn(whatsappService, 'createTextTemplate');
-
       const response = await send('POST', path, body);
 
       expect(response.status).toBe(400);
       expect((await response.json()).error.code).toBe(code);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('registra rechazo de Meta sin reemplazar el SID activo', async () => {
+      seedOrganization({
+        whatsappNotifications: {
+          rules,
+          templates: { reminderV2NoButton: 'HX_old' },
+          templateRequests: { reminderV2NoButton: pendingRequest },
+        },
+      });
+      const create = jest.spyOn(whatsappService, 'createTextTemplate');
+
+      const response = await send('POST', '/config/templates/reminderV2NoButton/review', {
+        status: 'rejected',
+        rejectionReason: 'Texto ambiguo',
+      });
+
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.templates.find((t: { key: string }) => t.key === 'reminderV2NoButton')).toMatchObject({
+        activeContentSid: 'HX_old',
+        request: { status: 'rejected', rejectionReason: 'Texto ambiguo' },
+      });
       expect(create).not.toHaveBeenCalled();
     });
   });
@@ -310,10 +348,14 @@ describe('rutas de configuración de WhatsApp', () => {
         'El aviso de suspensión aún no está disponible en la plataforma',
       ]);
       expect(JSON.stringify(config)).not.toContain('platform-token');
-      expect(config.platform.templates.find((template: any) => template.key === 'dueDateWarningV2NoButton')).toMatchObject({
+      const activeTemplate = config.platform.templates.find(
+        (template: any) => template.key === 'dueDateWarningV2NoButton',
+      );
+      expect(activeTemplate).toMatchObject({
         contentSid: 'HX_platform_due_v2',
-        body: expect.stringContaining('Hoy vence'),
+        activeContractStored: false,
       });
+      expect(activeTemplate).not.toHaveProperty('body');
     });
 
     it('la prueba sale por la cuenta de la plataforma, nombra al negocio y descuenta el cupo', async () => {
@@ -602,8 +644,8 @@ describe('rutas de configuración de WhatsApp', () => {
     });
   });
 
-  describe('POST /config/templates/submit-missing', () => {
-    it('solicita solo las que nunca se pidieron', async () => {
+  describe('POST /config/templates/prepare-missing', () => {
+    it('prepara solo las que no tienen SID activo ni borrador', async () => {
       fake.clear();
       seedOrganization({
         whatsappNotifications: {
@@ -612,61 +654,25 @@ describe('rutas de configuración de WhatsApp', () => {
           templateRequests: { suspensionNoticeV2: { ...pendingRequest, status: 'rejected' } },
         },
       });
-      const create = jest.spyOn(whatsappService, 'createTextTemplate').mockResolvedValue('HX_new');
-      jest.spyOn(whatsappService, 'createTemplate').mockResolvedValue('HX_new');
-      jest.spyOn(whatsappService, 'submitTemplateForApproval').mockResolvedValue();
+      const create = jest.spyOn(whatsappService, 'createTextTemplate');
+      const createWithButton = jest.spyOn(whatsappService, 'createTemplate');
 
-      const response = await send('POST', '/config/templates/submit-missing');
+      const response = await send('POST', '/config/templates/prepare-missing');
 
       expect(response.status).toBe(201);
       const body = await response.json();
       const expected = WHATSAPP_CURRENT_TEMPLATE_KEYS.filter(
         (key) => key !== 'reminderV2' && key !== 'suspensionNoticeV2',
       );
-      expect(body.submitted).toEqual(expected);
-      expect(body.failed).toEqual([]);
-      expect(create).toHaveBeenCalledTimes(5);
+      expect(body.prepared).toEqual(expected);
+      expect(create).not.toHaveBeenCalled();
+      expect(createWithButton).not.toHaveBeenCalled();
       expect(
         body.templates.find((t: { key: string }) => t.key === 'suspensionNoticeV2').request.status,
       ).toBe('rejected');
     });
 
-    it('sigue con las demás si una falla y conserva las que sí salieron', async () => {
-      jest.spyOn(whatsappService, 'createTemplate').mockResolvedValue('HX_button');
-      jest
-        .spyOn(whatsappService, 'createTextTemplate')
-        .mockResolvedValue('HX_1')
-        .mockRejectedValueOnce(twilioError(63018))
-        .mockResolvedValue('HX_3');
-      jest.spyOn(whatsappService, 'submitTemplateForApproval').mockResolvedValue();
-
-      const body = await (await send('POST', '/config/templates/submit-missing')).json();
-
-      expect(body.failed).toEqual([
-        expect.objectContaining({ key: 'reminderV2NoButton', message: expect.stringContaining('límite de envíos') }),
-      ]);
-      expect(body.submitted).toHaveLength(WHATSAPP_CURRENT_TEMPLATE_KEYS.length - 1);
-      const stored = fake.read('organizations', 'org_1') as unknown as Organization;
-      expect(Object.keys(stored.whatsappNotifications?.templateRequests ?? {})).toHaveLength(
-        WHATSAPP_CURRENT_TEMPLATE_KEYS.length - 1,
-      );
-    });
-
-    it('con credenciales rechazadas informa una sola vez', async () => {
-      const create = jest.spyOn(whatsappService, 'createTextTemplate').mockRejectedValue(twilioError(20003));
-      const createTemplate = jest
-        .spyOn(whatsappService, 'createTemplate')
-        .mockRejectedValue(twilioError(20003));
-
-      const response = await send('POST', '/config/templates/submit-missing');
-
-      expect(response.status).toBe(400);
-      expect((await response.json()).error.code).toBe('INVALID_TWILIO_CREDENTIALS');
-      expect(createTemplate).toHaveBeenCalledTimes(1);
-      expect(create).not.toHaveBeenCalled();
-    });
-
-    it('no hace nada si no falta ninguna', async () => {
+    it('no prepara nada si no falta ninguna', async () => {
       fake.clear();
       seedOrganization({
         whatsappNotifications: {
@@ -678,10 +684,10 @@ describe('rutas de configuración de WhatsApp', () => {
       });
       const create = jest.spyOn(whatsappService, 'createTextTemplate');
 
-      const response = await send('POST', '/config/templates/submit-missing');
+      const response = await send('POST', '/config/templates/prepare-missing');
 
       expect(response.status).toBe(200);
-      expect((await response.json()).submitted).toEqual([]);
+      expect((await response.json()).prepared).toEqual([]);
       expect(create).not.toHaveBeenCalled();
     });
   });

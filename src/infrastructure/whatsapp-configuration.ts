@@ -5,11 +5,14 @@ import {
   WhatsAppMode,
 } from '../domain/entities';
 import {
+  getTemplateText,
   getPortalBaseUrl,
   isLegacyTemplate,
+  isWhatsAppTemplateKey,
   WHATSAPP_CURRENT_TEMPLATE_KEYS,
   WHATSAPP_NOTIFICATION_CATEGORIES,
   WHATSAPP_TEMPLATE_CATALOG,
+  WhatsAppTemplateVariable,
 } from '../domain/whatsapp-templates';
 
 /** Identificador de la cuenta de WhatsApp de la plataforma: no es una organización real. */
@@ -40,10 +43,42 @@ export function resolveWhatsAppTemplateMode(
   organization: Organization,
   key: keyof typeof WHATSAPP_TEMPLATE_CATALOG
 ): WhatsAppMode {
+  const activeSid = organization.whatsappNotifications?.templates?.[key];
+  const contract = organization.whatsappNotifications?.templateContracts?.[key];
+  if (activeSid && contract?.contentSid === activeSid) return contract.mode;
   return (
     organization.whatsappNotifications?.templateModes?.[key] ??
     (organization.id === PLATFORM_WHATSAPP_ID ? 'platform' : resolveWhatsAppMode(organization))
   );
+}
+
+export interface ResolvedWhatsAppTemplateContract {
+  contentSid?: string;
+  name?: string;
+  body?: string;
+  variables: readonly WhatsAppTemplateVariable[];
+  mode: WhatsAppMode;
+  stored: boolean;
+}
+
+/** Returns the contract tied to the active SID, falling back only for pre-contract records. */
+export function resolveWhatsAppTemplateContract(
+  organization: Organization,
+  key: keyof typeof WHATSAPP_TEMPLATE_CATALOG,
+  config = resolveWhatsAppNotificationConfig(organization)
+): ResolvedWhatsAppTemplateContract {
+  const contentSid = config.templates[key];
+  const saved = config.templateContracts?.[key];
+  if (contentSid && saved?.contentSid === contentSid) {
+    return { ...saved, stored: true };
+  }
+  const mode = resolveWhatsAppTemplateMode(organization, key);
+  return {
+    contentSid,
+    variables: getTemplateText(key, mode).variables,
+    mode,
+    stored: false,
+  };
 }
 
 /**
@@ -52,15 +87,13 @@ export function resolveWhatsAppTemplateMode(
  */
 export const REMINDER_DAY_OPTIONS: readonly number[] = [3, 5, 7];
 
-/** Completa las reglas guardadas antes de que existieran las dos nuevas. */
+/** Completa las reglas guardadas antes de que existiera la configuración actual. */
 function normalizeRules(rules: OrganizationWhatsAppConfig['rules']): OrganizationWhatsAppConfig['rules'] {
   const days = (rules.reminderDaysBefore ?? []).filter((day) => REMINDER_DAY_OPTIONS.includes(day));
   return {
     reminderDaysBefore: days,
     dueDateWarningEnabled: rules.dueDateWarningEnabled ?? true,
     suspensionNoticeEnabled: rules.suspensionNoticeEnabled ?? true,
-    overdueReminderEnabled: rules.overdueReminderEnabled ?? true,
-    paymentConfirmationEnabled: rules.paymentConfirmationEnabled ?? true,
   };
 }
 
@@ -68,8 +101,6 @@ export const DEFAULT_WHATSAPP_RULES: OrganizationWhatsAppConfig['rules'] = {
   reminderDaysBefore: [3],
   dueDateWarningEnabled: true,
   suspensionNoticeEnabled: true,
-  overdueReminderEnabled: true,
-  paymentConfirmationEnabled: true,
 };
 
 /**
@@ -99,7 +130,16 @@ export function resolveWhatsAppNotificationConfig(
 
   return {
     rules: normalizeRules(saved?.rules ?? DEFAULT_WHATSAPP_RULES),
-    templates: saved?.templates ?? legacyTemplates,
+    templates: Object.fromEntries(
+      Object.entries(saved?.templates ?? legacyTemplates).filter(([key]) => isWhatsAppTemplateKey(key))
+    ) as OrganizationWhatsAppTemplates,
+    ...(saved?.templateContracts
+      ? {
+          templateContracts: Object.fromEntries(
+            Object.entries(saved.templateContracts).filter(([key]) => isWhatsAppTemplateKey(key))
+          ),
+        }
+      : {}),
     ...(saved?.templateModes ? { templateModes: saved.templateModes } : {}),
     ...(saved?.templateRequests ? { templateRequests: saved.templateRequests } : {}),
     ...(saved?.lastTestAt ? { lastTestAt: saved.lastTestAt } : {}),

@@ -1,48 +1,30 @@
 import {
   buildTemplateSamples,
-  buildTemplateVariables,
   formatWhatsAppCurrency,
   formatWhatsAppDate,
-  getTemplateText,
+  isWhatsAppTemplateKey,
   resolveActiveTemplateKey,
   WHATSAPP_CURRENT_TEMPLATE_KEYS,
   WHATSAPP_LEGACY_TEMPLATE_KEYS,
+  WHATSAPP_NOTIFICATION_CATEGORIES,
 } from '../domain/whatsapp-templates';
 
 describe('plantillas de cobranza', () => {
-  it('mantiene diez plantillas actuales y tres anteriores', () => {
-    expect(WHATSAPP_CURRENT_TEMPLATE_KEYS).toHaveLength(10);
+  it('mantiene seis plantillas actuales para los tres disparadores y tres anteriores', () => {
+    expect(WHATSAPP_CURRENT_TEMPLATE_KEYS).toHaveLength(6);
     expect(WHATSAPP_LEGACY_TEMPLATE_KEYS).toEqual(['reminder', 'dueDateWarning', 'suspensionNotice']);
+    expect(Object.keys(WHATSAPP_NOTIFICATION_CATEGORIES)).toEqual([
+      'reminder',
+      'dueDateWarning',
+      'suspensionNotice',
+    ]);
+    expect(isWhatsAppTemplateKey('overdueReminder')).toBe(false);
+    expect(isWhatsAppTemplateKey('paymentConfirmation')).toBe(false);
   });
 
   it('formatea montos y fechas igual que el frontend', () => {
     expect(formatWhatsAppCurrency(50)).toBe('USD\u00A050,00');
     expect(formatWhatsAppDate('2026-12-15')).toBe('15 dic 2026');
-  });
-
-  it('conserva el texto exacto de la confirmación de pago', () => {
-    expect(getTemplateText('paymentConfirmation').defaultBody).toBe(
-      'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Puedes ver tu cuenta con el botón.'
-    );
-    expect(buildTemplateVariables('paymentConfirmation', {
-      clientName: 'Ana',
-      organizationName: 'ORG',
-      amount: 'USD\u00A050,00',
-      periodLabel: 'Diciembre 2026',
-      serviceCode: 'KIT1',
-      serviceStatus: 'Activo',
-      coveredUntil: '15 ene 2027',
-      portalSlug: 'org',
-    })).toEqual({
-      '1': 'Ana',
-      '2': 'ORG',
-      '3': 'USD\u00A050,00',
-      '4': 'Diciembre 2026',
-      '5': 'KIT1',
-      '6': 'Activo',
-      '7': '15 ene 2027',
-      '8': 'org',
-    });
   });
 
   it('elige la variante según el DNI y cae a la anterior solo si no hay V2', () => {

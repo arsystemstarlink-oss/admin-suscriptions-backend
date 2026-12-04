@@ -1,7 +1,6 @@
 import { BusinessError, Client, Organization } from '../domain/entities';
 import { resolveWhatsAppMonthlyLimit } from '../domain/business-plan';
 import {
-  getTemplateText,
   resolveTemplateButtonUrl,
   sampleTemplateVariable,
   WHATSAPP_CURRENT_TEMPLATE_KEYS,
@@ -21,22 +20,14 @@ import {
   UNASSIGNED_WHATSAPP_ID,
   resolveWhatsAppMode,
   resolveWhatsAppNotificationConfig,
-  resolveWhatsAppTemplateMode,
+  resolveWhatsAppTemplateContract,
 } from './whatsapp-configuration';
 import { normalizePhoneNumber, resolveTwilioCredentials } from './whatsapp-service';
-import { syncPendingTemplateRequests, toTemplateVariablesResponse } from './whatsapp-setup';
+import { toTemplateVariablesResponse } from './whatsapp-setup';
 
-/**
- * La cuenta de WhatsApp de la plataforma, con la forma de una organización para reutilizar
- * la configuración, las plantillas y los envíos. Activa las plantillas aprobadas al leerla,
- * porque esta cuenta no tiene un job diario propio que lo haga.
- */
+/** La cuenta de WhatsApp de la plataforma, con la forma de una organización para reutilizar la configuración. */
 export async function getPlatformWhatsAppAccount(): Promise<Organization> {
-  const account = await platformWhatsAppRepository.get();
-  const pending = Object.values(account.whatsappNotifications?.templateRequests ?? {}).some(
-    (request) => request?.status === 'pending'
-  );
-  return pending ? syncPendingTemplateRequests(account) : account;
+  return platformWhatsAppRepository.get();
 }
 
 /** Si la organización envía con la cuenta de la plataforma y, por tanto, consume su cupo. */
@@ -51,14 +42,16 @@ export function isPlatformSender(organization: Organization): boolean {
 export async function toSendingOrganization(organization: Organization): Promise<Organization> {
   if (!isPlatformSender(organization)) return organization;
   const platform = await getPlatformWhatsAppAccount();
+  const platformConfig = resolveWhatsAppNotificationConfig(platform);
   return {
     ...organization,
     whatsappMode: 'platform',
     twilio: platform.twilio,
     whatsappNotifications: {
       rules: resolveWhatsAppNotificationConfig(organization).rules,
-      templates: resolveWhatsAppNotificationConfig(platform).templates,
-      templateModes: resolveWhatsAppNotificationConfig(platform).templateModes,
+      templates: platformConfig.templates,
+      templateModes: platformConfig.templateModes,
+      templateContracts: platformConfig.templateContracts,
     },
   };
 }
@@ -162,23 +155,29 @@ export function toPlatformSummary(organization: Organization, platform: Organiza
     templates: WHATSAPP_CURRENT_TEMPLATE_KEYS.map((key) => {
       const contentSid = config.templates[key] ?? null;
       const request = config.templateRequests?.[key];
-      const mode = resolveWhatsAppTemplateMode(platform, key);
-      const text = getTemplateText(key, mode);
+      const contract = resolveWhatsAppTemplateContract(platform, key, config);
+      const mode = contract.mode;
       const definition = WHATSAPP_TEMPLATE_CATALOG[key];
-      const buttonIndex = definition.button ? text.variables.indexOf(definition.button.variable) + 1 : undefined;
+      const buttonIndex = definition.button ? contract.variables.indexOf(definition.button.variable) + 1 : undefined;
       return {
         key,
         label: definition.label,
         // Solo se conoce el texto aprobado si se solicitó desde la app.
-        body: request?.status === 'approved' && request.contentSid === contentSid ? request.body : text.defaultBody,
-        variables: toTemplateVariablesResponse(text.variables),
+        body:
+          contract.body ??
+          (request?.status === 'approved' && request.contentSid === contentSid ? request.body : undefined),
+        variables: toTemplateVariablesResponse(contract.variables),
         contentSid,
+        activeContractStored: contract.stored,
         maxBodyLength: definition.maxBodyLength,
         ...(definition.button && buttonIndex
           ? {
               button: {
                 title: definition.button.title,
-                sampleUrl: (resolveTemplateButtonUrl(key) ?? definition.button.urlTemplate).replace(
+                sampleUrl: (
+                  resolveTemplateButtonUrl(key, mode, contract.variables) ??
+                  definition.button.urlTemplate.replace('{{N}}', `{{${buttonIndex}}}`)
+                ).replace(
                   `{{${buttonIndex}}}`,
                   sampleTemplateVariable(definition.button.variable)
                 ),

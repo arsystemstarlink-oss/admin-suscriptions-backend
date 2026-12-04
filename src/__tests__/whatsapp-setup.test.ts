@@ -8,18 +8,23 @@ import {
 import { getWhatsAppWebhookUrls, TwilioCredentials, whatsappService } from '../infrastructure/whatsapp-service';
 import { createInitialWhatsAppNotifications } from '../infrastructure/whatsapp-configuration';
 import {
+  activateTemplateWithSid,
   checkWhatsAppConnection,
   connectInboundWebhook,
   listRecentWhatsAppFailures,
   pickTestTemplate,
-  submitTemplateForApproval,
-  syncPendingTemplateRequests,
+  prepareMissingTemplateDrafts,
+  prepareTemplateDraft,
+  resolveTemplateForSend,
+  reviewTemplateDraft,
+  toTemplatesResponse,
   validateTemplateBody,
 } from '../infrastructure/whatsapp-setup';
 import {
   buildTemplateSamples,
   buildTemplateVariables,
   getTemplateText,
+  remapTemplateBody,
   WHATSAPP_CURRENT_TEMPLATE_KEYS,
   WHATSAPP_LEGACY_TEMPLATE_KEYS,
   WHATSAPP_TEMPLATE_CATALOG,
@@ -62,8 +67,12 @@ beforeEach(() => {
   jest.restoreAllMocks();
   mutate.mockReset();
   mutate.mockImplementation(async (_id, change) => {
-    const organization = lastOrganization;
-    return { ...organization, whatsappNotifications: change(organization) };
+    const updated = {
+      ...lastOrganization,
+      whatsappNotifications: change(lastOrganization),
+    };
+    lastOrganization = updated;
+    return updated;
   });
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -138,31 +147,45 @@ describe('validateTemplateBody', () => {
   });
 });
 
-describe('submitTemplateForApproval', () => {
-  it('crea la plantilla, la envía a revisión y no la activa todavía', async () => {
-    const create = jest.spyOn(whatsappService, 'createTextTemplate').mockResolvedValue('HX_new');
-    const submit = jest.spyOn(whatsappService, 'submitTemplateForApproval').mockResolvedValue();
+describe('Meta template draft lifecycle', () => {
+  it('prepares name, body and positional variables without creating or approving Twilio content', async () => {
+    const create = jest.spyOn(whatsappService, 'createTextTemplate');
+    const organization = given({
+      whatsappNotifications: {
+        ...createInitialWhatsAppNotifications(),
+        templates: { reminderV2NoButton: 'HX_old' },
+      },
+    });
 
-    const updated = await submitTemplateForApproval(given(), 'reminder', undefined);
-
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({ accountSid: 'AC_a' }),
-      expect.objectContaining({
-        language: 'es',
-        body: WHATSAPP_TEMPLATE_CATALOG.reminder.defaultBody,
-        samples: { '1': 'María Pérez', '2': '2026-12-15', '3': 'KIT28J720NS8' },
-      })
+    const updated = await prepareTemplateDraft(
+      organization,
+      'reminderV2NoButton',
+      'payment_reminder_new',
+      WHATSAPP_TEMPLATE_CATALOG.reminderV2NoButton.defaultBody
     );
-    expect(submit.mock.calls[0][2]).toMatch(/^payment_reminder_[a-z0-9]+$/);
-    expect(updated.whatsappNotifications?.templates.reminder).toBeUndefined();
-    expect(updated.whatsappNotifications?.templateRequests?.reminder).toMatchObject({
-      contentSid: 'HX_new',
+
+    expect(create).not.toHaveBeenCalled();
+    expect(updated.whatsappNotifications?.templates.reminderV2NoButton).toBe('HX_old');
+    expect(updated.whatsappNotifications?.templateRequests?.reminderV2NoButton).toMatchObject({
+      name: 'payment_reminder_new',
       status: 'pending',
     });
+    expect(updated.whatsappNotifications?.templateRequests?.reminderV2NoButton?.contentSid).toBeUndefined();
   });
 
-  it('no permite una segunda solicitud mientras otra sigue en revisión', async () => {
-    const create = jest.spyOn(whatsappService, 'createTextTemplate');
+  it('rejects invalid Meta template names and bodies', async () => {
+    const organization = given();
+
+    await expect(
+      prepareTemplateDraft(organization, 'reminder', 'Invalid Name', WHATSAPP_TEMPLATE_CATALOG.reminder.defaultBody)
+    ).rejects.toMatchObject({ code: 'INVALID_WHATSAPP_TEMPLATE' });
+    await expect(prepareTemplateDraft(organization, 'reminder', 'valid_name', 'Sin variables')).rejects.toMatchObject({
+      code: 'INVALID_WHATSAPP_TEMPLATE',
+    });
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('does not allow another draft while one awaits Meta review', async () => {
     const organization = given({
       whatsappNotifications: {
         ...createInitialWhatsAppNotifications(),
@@ -170,66 +193,161 @@ describe('submitTemplateForApproval', () => {
       },
     });
 
-    await expect(submitTemplateForApproval(organization, 'reminder', undefined)).rejects.toMatchObject({
-      code: 'WHATSAPP_TEMPLATE_PENDING',
-    });
-    expect(create).not.toHaveBeenCalled();
+    await expect(
+      prepareTemplateDraft(organization, 'reminder', 'payment_reminder_new', WHATSAPP_TEMPLATE_CATALOG.reminder.defaultBody)
+    ).rejects.toMatchObject({ code: 'WHATSAPP_TEMPLATE_PENDING' });
   });
 
-  it('borra la plantilla creada si Twilio rechaza la solicitud de aprobación', async () => {
-    jest.spyOn(whatsappService, 'createTextTemplate').mockResolvedValue('HX_new');
-    jest.spyOn(whatsappService, 'submitTemplateForApproval').mockRejectedValue(twilioError(20001));
-    const remove = jest.spyOn(whatsappService, 'deleteTemplate').mockResolvedValue();
-
-    await expect(submitTemplateForApproval(given(), 'reminder', undefined)).rejects.toMatchObject({ code: 20001 });
-
-    expect(remove).toHaveBeenCalledWith(expect.anything(), 'HX_new');
-    expect(mutate).not.toHaveBeenCalled();
-  });
-
-  it('traduce el rechazo de credenciales de Twilio', async () => {
-    jest.spyOn(whatsappService, 'createTextTemplate').mockRejectedValue(twilioError(20003));
-
-    await expect(submitTemplateForApproval(given(), 'reminder', undefined)).rejects.toMatchObject({
-      code: 'INVALID_TWILIO_CREDENTIALS',
-    });
-  });
-});
-
-describe('syncPendingTemplateRequests', () => {
-  const withPending = () =>
-    given({
+  it('creates the Twilio content and activates it only after Meta approval is confirmed', async () => {
+    const organization = given({
       whatsappNotifications: {
-        rules: createInitialWhatsAppNotifications().rules,
-        templates: { reminder: 'HX_old' },
-        templateRequests: { reminder: pendingRequest },
+        ...createInitialWhatsAppNotifications(),
+        templates: { reminderV2NoButton: 'HX_old' },
       },
     });
+    const draft = await prepareTemplateDraft(
+      organization,
+      'reminderV2NoButton',
+      'payment_reminder_new',
+      WHATSAPP_TEMPLATE_CATALOG.reminderV2NoButton.defaultBody
+    );
+    const create = jest.spyOn(whatsappService, 'createTextTemplate').mockResolvedValue('HX_new');
 
-  it('no consulta a Twilio si no hay solicitudes pendientes', async () => {
-    const fetchApproval = jest.spyOn(whatsappService, 'fetchTemplateApproval');
+    const updated = await reviewTemplateDraft(draft, 'reminderV2NoButton', 'approved');
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ accountSid: 'AC_a' }),
+      expect.objectContaining({
+        friendlyName: 'payment_reminder_new',
+        language: 'es',
+        samples: { '1': 'María Pérez', '2': 'Internet Los Andes', '3': 'KIT28J720NS8', '4': 'Hogar 50 Mbps', '5': 'USD 50,00', '6': '15 dic 2026', '7': '3' },
+      })
+    );
+    expect(updated.whatsappNotifications?.templates.reminderV2NoButton).toBe('HX_new');
+    expect(updated.whatsappNotifications?.templateRequests?.reminderV2NoButton).toMatchObject({
+      contentSid: 'HX_new',
+      status: 'approved',
+    });
+    expect(updated.whatsappNotifications?.templateContracts?.reminderV2NoButton).toMatchObject({
+      contentSid: 'HX_new',
+      variables: getTemplateText('reminderV2NoButton').variables,
+    });
+  });
+
+  it('keeps a custom variable order tied to the newly approved Content SID', async () => {
     const organization = given();
+    const defaultVariables = getTemplateText('reminderV2NoButton').variables;
+    const variables = [...defaultVariables]
+    ;[variables[0], variables[1]] = [variables[1], variables[0]]
+    const body = remapTemplateBody(
+      WHATSAPP_TEMPLATE_CATALOG.reminderV2NoButton.defaultBody,
+      defaultVariables,
+      variables,
+    )
+    const draft = await prepareTemplateDraft(
+      organization,
+      'reminderV2NoButton',
+      'payment_reminder_custom_order',
+      body,
+      variables,
+    )
+    jest.spyOn(whatsappService, 'createTextTemplate').mockResolvedValue('HX_custom')
 
-    await expect(syncPendingTemplateRequests(organization)).resolves.toBe(organization);
-    expect(fetchApproval).not.toHaveBeenCalled();
-  });
+    const approved = await reviewTemplateDraft(draft, 'reminderV2NoButton', 'approved')
 
-  it('activa la plantilla aprobada', async () => {
-    jest.spyOn(whatsappService, 'fetchTemplateApproval').mockResolvedValue({ status: 'approved' });
+    expect(approved.whatsappNotifications?.templateContracts?.reminderV2NoButton).toMatchObject({
+      contentSid: 'HX_custom',
+      variables,
+    })
+    expect(
+      resolveTemplateForSend(approved, 'reminderV2NoButton', {
+        clientName: 'Ana',
+        serviceCode: 'KIT1',
+        planName: 'Hogar',
+        amount: 50,
+        dueDate: '2026-12-01',
+        daysBefore: '3',
+      }),
+    ).toMatchObject({
+      contentSid: 'HX_custom',
+      variables: { '1': 'Org A', '2': 'Ana' },
+    })
+  })
 
-    const updated = await syncPendingTemplateRequests(withPending());
+  it('activates an externally approved Twilio Content SID with the prepared contract', async () => {
+    const organization = given()
+    const draft = await prepareTemplateDraft(
+      organization,
+      'reminderV2NoButton',
+      'payment_reminder_external',
+      WHATSAPP_TEMPLATE_CATALOG.reminderV2NoButton.defaultBody,
+      WHATSAPP_TEMPLATE_CATALOG.reminderV2NoButton.variables,
+    )
+    const contentSid = `HX${'a'.repeat(32)}`
 
-    expect(updated.whatsappNotifications?.templates.reminder).toBe('HX_new');
-    expect(updated.whatsappNotifications?.templateRequests?.reminder?.status).toBe('approved');
-  });
+    const approved = await activateTemplateWithSid(draft, 'reminderV2NoButton', contentSid)
 
-  it('conserva la plantilla activa cuando la nueva es rechazada', async () => {
-    jest
-      .spyOn(whatsappService, 'fetchTemplateApproval')
-      .mockResolvedValue({ status: 'rejected', rejectionReason: 'Texto ambiguo' });
+    expect(approved.whatsappNotifications?.templates.reminderV2NoButton).toBe(contentSid)
+    expect(approved.whatsappNotifications?.templateContracts?.reminderV2NoButton).toMatchObject({
+      contentSid,
+      variables: WHATSAPP_TEMPLATE_CATALOG.reminderV2NoButton.variables,
+    })
+    expect(approved.whatsappNotifications?.templateRequests?.reminderV2NoButton).toMatchObject({
+      contentSid,
+      status: 'approved',
+    })
+  })
 
-    const updated = await syncPendingTemplateRequests(withPending());
+  it('rejects null instead of silently replacing the requested variable contract', async () => {
+    await expect(
+      prepareTemplateDraft(
+        given(),
+        'reminderV2NoButton',
+        'payment_reminder_null_variables',
+        WHATSAPP_TEMPLATE_CATALOG.reminderV2NoButton.defaultBody,
+        null,
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_WHATSAPP_TEMPLATE' })
+  })
 
+  it('rejects variables that the selected notification cannot provide', async () => {
+    await expect(
+      prepareTemplateDraft(
+        given(),
+        'suspensionNoticeV2NoButton',
+        'suspension_with_plan_name',
+        WHATSAPP_TEMPLATE_CATALOG.suspensionNoticeV2NoButton.defaultBody,
+        ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate', 'planName'],
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_WHATSAPP_TEMPLATE' })
+  })
+
+  it('returns only compatible data choices for each template', () => {
+    const response = toTemplatesResponse(given())
+    const suspension = response.templates.find((template) => template.key === 'suspensionNoticeV2NoButton')
+
+    expect(suspension?.availableVariables.map((variable) => variable.key)).not.toContain('planName')
+    expect(suspension?.availableVariables.map((variable) => variable.key)).toContain('dueDate')
+  })
+
+  it('keeps the active Twilio SID when Meta rejects a draft', async () => {
+    const organization = given({
+      whatsappNotifications: {
+        ...createInitialWhatsAppNotifications(),
+        templates: { reminder: 'HX_old' },
+      },
+    });
+    const draft = await prepareTemplateDraft(
+      organization,
+      'reminder',
+      'payment_reminder_new',
+      WHATSAPP_TEMPLATE_CATALOG.reminder.defaultBody
+    );
+    const create = jest.spyOn(whatsappService, 'createTextTemplate');
+
+    const updated = await reviewTemplateDraft(draft, 'reminder', 'rejected', 'Texto ambiguo');
+
+    expect(create).not.toHaveBeenCalled();
     expect(updated.whatsappNotifications?.templates.reminder).toBe('HX_old');
     expect(updated.whatsappNotifications?.templateRequests?.reminder).toMatchObject({
       status: 'rejected',
@@ -237,35 +355,46 @@ describe('syncPendingTemplateRequests', () => {
     });
   });
 
-  it.each(['received', 'pending', ''])('sigue pendiente con el estado "%s"', async (status) => {
-    jest.spyOn(whatsappService, 'fetchTemplateApproval').mockResolvedValue({ status });
-    const organization = withPending();
-
-    await expect(syncPendingTemplateRequests(organization)).resolves.toBe(organization);
-    expect(mutate).not.toHaveBeenCalled();
-  });
-
-  it('no falla si Twilio no responde', async () => {
-    jest.spyOn(whatsappService, 'fetchTemplateApproval').mockRejectedValue(new Error('caído'));
-    const organization = withPending();
-
-    await expect(syncPendingTemplateRequests(organization)).resolves.toBe(organization);
-  });
-
-  it('ignora el resultado si la solicitud se reemplazó durante la consulta', async () => {
-    const organization = withPending();
-    jest.spyOn(whatsappService, 'fetchTemplateApproval').mockResolvedValue({ status: 'approved' });
-    lastOrganization = makeOrganization({
+  it('leaves the draft pending and the old SID active if Twilio registration fails', async () => {
+    const organization = given({
       whatsappNotifications: {
-        rules: createInitialWhatsAppNotifications().rules,
-        templates: { reminder: 'HX_manual' },
-        templateRequests: {},
+        ...createInitialWhatsAppNotifications(),
+        templates: { reminder: 'HX_old' },
       },
     });
+    const draft = await prepareTemplateDraft(
+      organization,
+      'reminder',
+      'payment_reminder_new',
+      WHATSAPP_TEMPLATE_CATALOG.reminder.defaultBody
+    );
+    jest.spyOn(whatsappService, 'createTextTemplate').mockRejectedValue(twilioError(20003));
 
-    const updated = await syncPendingTemplateRequests(organization);
+    await expect(reviewTemplateDraft(draft, 'reminder', 'approved')).rejects.toMatchObject({
+      code: 'INVALID_TWILIO_CREDENTIALS',
+    });
+    expect(lastOrganization.whatsappNotifications?.templates.reminder).toBe('HX_old');
+    expect(lastOrganization.whatsappNotifications?.templateRequests?.reminder?.status).toBe('pending');
+  });
 
-    expect(updated.whatsappNotifications?.templates.reminder).toBe('HX_manual');
+  it('prepares missing drafts locally without making approval calls to Twilio', async () => {
+    const organization = given({
+      whatsappNotifications: {
+        ...createInitialWhatsAppNotifications(),
+        templates: { reminderV2: 'HX_active' },
+        templateRequests: { suspensionNoticeV2: { ...pendingRequest, status: 'rejected' } },
+      },
+    });
+    const create = jest.spyOn(whatsappService, 'createTextTemplate');
+
+    const result = await prepareMissingTemplateDrafts(organization);
+
+    expect(result.prepared).toEqual(
+      WHATSAPP_CURRENT_TEMPLATE_KEYS.filter((key) => key !== 'reminderV2' && key !== 'suspensionNoticeV2')
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(result.organization.whatsappNotifications?.templateRequests?.reminderV2NoButton?.status).toBe('pending');
+    expect(result.organization.whatsappNotifications?.rules).toEqual(organization.whatsappNotifications?.rules);
   });
 });
 
@@ -515,31 +644,6 @@ describe('peticiones reales del SDK de Twilio', () => {
       language: 'es',
       variables: { '1': 'María' },
       types: { 'twilio/text': { body: 'Hola {{1}}' } },
-    });
-  });
-
-  it('solicita la aprobación de WhatsApp como UTILITY', async () => {
-    respondWith(201, { name: 'x', category: 'UTILITY', status: 'received' });
-
-    await whatsappService.submitTemplateForApproval(credentials, 'HX_wire', 'payment_reminder_x');
-
-    expect(request.mock.calls[0][0].uri.toLowerCase()).toBe(
-      'https://content.twilio.com/v1/content/hx_wire/approvalrequests/whatsapp'
-    );
-    expect(sentJson()).toEqual({ name: 'payment_reminder_x', category: 'UTILITY' });
-  });
-
-  it('lee el estado y el motivo de rechazo', async () => {
-    respondWith(200, {
-      sid: 'HX_wire',
-      account_sid: credentials.accountSid,
-      whatsapp: { status: 'rejected', rejection_reason: 'Texto ambiguo' },
-      url: 'https://content.twilio.com/v1/Content/HX_wire/ApprovalRequests',
-    });
-
-    await expect(whatsappService.fetchTemplateApproval(credentials, 'HX_wire')).resolves.toEqual({
-      status: 'rejected',
-      rejectionReason: 'Texto ambiguo',
     });
   });
 

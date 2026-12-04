@@ -950,7 +950,7 @@ describe('runDailyJobForOrganization (aislamiento por organización)', () => {
     );
   });
 
-  it('envía el recordatorio de deuda vencida una vez y no lo repite al día siguiente', async () => {
+  it('no envía un aviso al pasar el período a vencido', async () => {
     const orgA = 'org_A';
     const subA = { ...makeSubscription(orgA), currentPeriodId: 'period_new_overdue', maxOverduePeriods: 3 };
     const period: BillingPeriod = {
@@ -968,10 +968,8 @@ describe('runDailyJobForOrganization (aislamiento por organización)', () => {
           reminderDaysBefore: [],
           dueDateWarningEnabled: false,
           suspensionNoticeEnabled: false,
-          overdueReminderEnabled: true,
-          paymentConfirmationEnabled: true,
         },
-        templates: { overdueReminder: 'HX_overdue_v2' },
+        templates: {},
       },
     };
 
@@ -998,23 +996,10 @@ describe('runDailyJobForOrganization (aislamiento por organización)', () => {
       updatedAt: new Date(),
     });
     mockedPush.sendBroadcastToOrganization.mockResolvedValue(0);
-    mockedWhatsApp.sendTemplate.mockResolvedValue('SM_overdue');
-
     const result = await runDailyJobForOrganization(orgA);
 
-    expect(result.notifications).toBe(1);
-    expect(mockedWhatsApp.sendTemplate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        templateName: 'HX_overdue_v2',
-        variables: expect.objectContaining({ '4': 'USD\u00A050,00', '5': '9 jul 2026' }),
-      }),
-      organization
-    );
-    expect(mockedSubscriptions.updateLastNotification).toHaveBeenCalledWith(
-      subA.id,
-      orgA,
-      expect.objectContaining({ type: 'overdueReminder' })
-    );
+    expect(result.notifications).toBe(0);
+    expect(mockedWhatsApp.sendTemplate).not.toHaveBeenCalled();
   });
 
   describe('con el WhatsApp de la plataforma', () => {

@@ -1287,18 +1287,17 @@ El scheduler es siempre por organización: no existe una configuración global n
     dueDateWarningEnabled: boolean;
     suspensionNoticeEnabled: boolean;
   };
-  templates: {
-    reminder?: string;
-    dueDateWarning?: string;
-    suspensionNotice?: string;
-  };
+  templates: Partial<Record<WhatsAppTemplateKey, string>>;
   readiness: { ready: boolean; missing: string[]; usingLegacyTemplates: boolean };
   mode: 'platform' | 'own'; // Con qué cuenta envía: la de la plataforma (por defecto) o la suya
   platform: {               // null al consultar la propia cuenta de la plataforma
     available: boolean;     // La plataforma tiene su cuenta de Twilio lista
     phoneNumber: string | null;
     usage: { month: string; used: number; limit: number }; // Cupo del mes (YYYY-MM, UTC)
-    templates: { key; label; body; variables: [{ placeholder, description, sample }]; contentSid: string | null }[];
+    templates: {
+      key; label; body?: string; contentSid: string | null; activeContractStored?: boolean;
+      variables: { placeholder; description; sample; scope: 'body' | 'button' }[];
+    }[];
   } | null;
   webhooks: { inbound: string; status: string } | null; // null si BASE_URL no es https
   lastTestAt: string | null; // Último mensaje de prueba enviado desde la configuración (ISO 8601)
@@ -1315,11 +1314,7 @@ El scheduler es siempre por organización: no existe una configuración global n
     phoneNumber?: string | null;
     enabled?: boolean;
   };
-  templates?: {
-    reminder?: string | null;
-    dueDateWarning?: string | null;
-    suspensionNotice?: string | null;
-  };
+  templates?: Partial<Record<WhatsAppTemplateKey, string | null>>;
   rules?: {
     reminderDaysBefore?: number[];
     dueDateWarningEnabled?: boolean;
@@ -1642,8 +1637,10 @@ Codigos adelanto: `HAS_UNPAID_PERIODS` (409) | `PERIOD_ALREADY_EXISTS` (409) | `
 - `GET /api/whatsapp/config` incluye `webhooks: { inbound, status } | null` (`null` si `BASE_URL` no es https). `PUT` rechaza con `400 INVALID_TWILIO_CREDENTIALS` las credenciales nuevas que Twilio niegue; si Twilio no responde, guarda igualmente.
 - `GET /api/whatsapp/config/connection` comprueba con Twilio la cuenta y el número: `{ status: 'not_configured' | 'invalid_credentials' | 'sender_not_found' | 'sender_offline' | 'unverified' | 'ok', message, inboundWebhookConnected: boolean | null, inboundWebhookUrl: string | null }`. `inboundWebhookUrl` es la URL a la que el número entrega hoy las respuestas.
 - `POST /api/whatsapp/config/webhooks/connect` (sin cuerpo) configura en Twilio la URL de mensajes entrantes del número, conservando el resto de su webhook, y responde como `GET /api/whatsapp/config/connection`. Reemplaza la URL que tuviera el número. Errores: `503 WHATSAPP_NOT_CONFIGURED`, `400 INVALID_DATA` si `BASE_URL` no es https, `400 INVALID_TWILIO_CONFIG` si el número no está en la cuenta, `400 INVALID_TWILIO_CREDENTIALS`, `502 TWILIO_ERROR`.
-- `GET /api/whatsapp/config/templates` devuelve cada plantilla con `{ key, label, defaultBody, variables: [{ placeholder, description, sample }], required, activeContentSid, request }` tras consultar las que están en revisión. `required` indica que una regla activa la envía sola; `sample` es el dato de ejemplo que se usa en la revisión y en el mensaje de prueba. `POST /api/whatsapp/config/templates/:key/submit` con `{ body? }` la crea y la envía a aprobación (`201`, misma respuesta). Errores: `400 INVALID_WHATSAPP_TEMPLATE`, `409 WHATSAPP_TEMPLATE_PENDING`.
-- `POST /api/whatsapp/config/templates/submit-missing` solicita con el texto sugerido las plantillas nunca pedidas. Responde `{ templates, submitted, failed: [{ key, label, message }] }`; `201` si envió alguna, `200` si no faltaba ninguna.
+- `GET /api/whatsapp/config/templates` devuelve `{ key, label, defaultName, defaultBody, variables, availableVariables, activeBody, activeContractStored, required, activeContentSid, request }`. `variables` describe el contrato posicional del SID activo; `availableVariables` contiene solo los datos que la aplicación puede proporcionar para esa plantilla. `request` incluye el cuerpo, modo y contrato ordenado del borrador. `activeContractStored` indica si ese contrato fue guardado junto con el SID o se infiere por compatibilidad para una plantilla antigua. No consulta estados de aprobación en Twilio.
+- `POST /api/whatsapp/config/templates/:key/prepare` con `{ name?, body?, variables? }` guarda un borrador con su contrato ordenado para copiarlo y crearlo manualmente en Meta Business Manager. El frontend puede añadir, quitar y reordenar datos compatibles; los marcadores del cuerpo deben corresponder al orden enviado. No crea contenido en Twilio ni solicita aprobación. Responde `201` con las plantillas. Errores: `400 INVALID_WHATSAPP_TEMPLATE`, `409 WHATSAPP_TEMPLATE_PENDING`.
+- `POST /api/whatsapp/config/templates/prepare-missing` crea borradores con el texto sugerido para claves sin SID activo ni borrador. Responde `{ templates, prepared }`; `201` si preparó alguna, `200` si no faltaba ninguna.
+- `POST /api/whatsapp/config/templates/:key/review` recibe `{ status: 'approved' | 'rejected', rejectionReason? }` después de revisar manualmente el resultado en Meta. Con `approved`, registra el contenido en Twilio, guarda el Content SID junto con el cuerpo y el contrato de variables, y activa esa versión. Con `rejected`, conserva la plantilla activa anterior. Si la operación de Twilio falla, el borrador sigue pendiente y no se cambia el SID activo. Error: `409 WHATSAPP_TEMPLATE_NOT_PENDING`.
 - `POST /whatsapp/send` acepta `{ to, templateKey, context }` como alternativa a `templateName` + `variables`: el servidor usa el SID activo de la organización y ordena las variables. Errores: `409 WHATSAPP_TEMPLATE_REQUIRED` si no está activa, `400 INVALID_DATA` si la clave no existe o faltan datos.
 - `POST /api/whatsapp/config/test-message` con `{ to }` envía una plantilla activa con datos de ejemplo (`201 { messageSid, templateKey }`) y registra `lastTestAt`. Error: `409 WHATSAPP_TEMPLATE_REQUIRED`.
 - `GET /api/whatsapp/config/failures` devuelve `{ failures: [{ message, errorCode?, count, lastAt, recipients }] }`: envíos fallidos de los últimos 7 días agrupados por causa.

@@ -5,7 +5,6 @@ import {
   OrganizationWhatsAppTemplateKey,
   OrganizationWhatsAppTemplateRequest,
   WhatsAppMode,
-  WhatsAppTemplateRequestStatus,
 } from '../domain/entities';
 import { normalizeDni } from '../domain/business-rules';
 import {
@@ -19,6 +18,7 @@ import {
   isBodyTemplateVariable,
   isLegacyTemplate,
   isWhatsAppTemplateKey,
+  remapTemplateBody,
   resolveTemplateButtonUrl,
   resolveTemplateCategory,
   sampleTemplateVariable,
@@ -41,7 +41,7 @@ import {
   accountTemplateMode,
   PLATFORM_WHATSAPP_ID,
   resolveWhatsAppNotificationConfig,
-  resolveWhatsAppTemplateMode,
+  resolveWhatsAppTemplateContract,
 } from './whatsapp-configuration';
 import {
   extractTwilioError,
@@ -95,9 +95,9 @@ function requireCredentials(organization: Organization): TwilioCredentials {
 export function validateTemplateBody(
   key: OrganizationWhatsAppTemplateKey,
   rawBody: unknown,
-  mode: WhatsAppMode = 'own'
+  mode: WhatsAppMode = 'own',
+  variables: readonly WhatsAppTemplateVariable[] = getTemplateText(key, mode).variables
 ): string {
-  const definition = getTemplateText(key, mode);
   const maxBodyLength = WHATSAPP_TEMPLATE_CATALOG[key].maxBodyLength;
   const fail = (message: string): BusinessError => new BusinessError('INVALID_WHATSAPP_TEMPLATE', message);
 
@@ -110,8 +110,8 @@ export function validateTemplateBody(
   }
 
   // La variable del botón no se escribe en el cuerpo: Twilio la resuelve en la URL.
-  const bodyVariables = definition.variables.filter(isBodyTemplateVariable);
-  const expected = bodyVariables.map((variable) => `{{${definition.variables.indexOf(variable) + 1}}}`);
+  const bodyVariables = variables.filter(isBodyTemplateVariable);
+  const expected = bodyVariables.map((variable) => `{{${variables.indexOf(variable) + 1}}}`);
   const found = new Set(body.match(/\{\{[^{}]*\}\}/g) ?? []);
   const missing = expected.filter((variable) => !found.has(variable));
   if (missing.length > 0) {
@@ -128,9 +128,55 @@ export function validateTemplateBody(
   return body;
 }
 
-/** Cada envío necesita un nombre nuevo: WhatsApp no permite reutilizar el de otra plantilla. */
+export function validateTemplateVariables(
+  key: OrganizationWhatsAppTemplateKey,
+  rawVariables: unknown,
+  mode: WhatsAppMode = 'own'
+): WhatsAppTemplateVariable[] {
+  const fail = (message: string): BusinessError => new BusinessError('INVALID_WHATSAPP_TEMPLATE', message);
+  if (!Array.isArray(rawVariables)) {
+    throw fail('Selecciona el contrato de variables de la plantilla.');
+  }
+  const allowed = new Set<string>([
+    ...getTemplateText(key, 'own').variables,
+    ...getTemplateText(key, 'platform').variables,
+  ]);
+  if (rawVariables.some((variable) => typeof variable !== 'string' || !allowed.has(variable))) {
+    throw fail('El contrato contiene un dato que la aplicación no puede proporcionar.');
+  }
+  const variables = rawVariables as WhatsAppTemplateVariable[];
+  if (new Set(variables).size !== variables.length) {
+    throw fail('No repitas un dato en el contrato de variables.');
+  }
+
+  const buttonVariable = getTemplateButton(key)?.variable;
+  const variableScopes = variables.map(templateVariableScope);
+  if (buttonVariable && variables[variables.length - 1] !== buttonVariable) {
+    throw fail('El enlace del botón debe ser la última variable del contrato.');
+  }
+  if (!buttonVariable && variableScopes.includes('button')) {
+    throw fail('Esta variante no admite variables de botón.');
+  }
+  if (variables.length === 0 && getTemplateText(key, mode).variables.length > 0) {
+    throw fail('Incluye al menos un dato disponible en la plantilla.');
+  }
+  return [...variables];
+}
+
+/** Cada versión necesita nombre propio para mantener la activa mientras la nueva se revisa en Meta. */
 function buildTemplateName(key: OrganizationWhatsAppTemplateKey, now: Date): string {
   return `${WHATSAPP_TEMPLATE_CATALOG[key].templateName}_${now.getTime().toString(36)}`;
+}
+
+function validateTemplateName(rawName: unknown, fallback: string): string {
+  const name = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : fallback;
+  if (name.length > 512 || !/^[a-z0-9_]+$/.test(name)) {
+    throw new BusinessError(
+      'INVALID_WHATSAPP_TEMPLATE',
+      'El nombre debe contener solo letras minúsculas, números y guiones bajos (máximo 512 caracteres).'
+    );
+  }
+  return name;
 }
 
 function rethrowAsCredentialsError(error: unknown): void {
@@ -142,180 +188,292 @@ function rethrowAsCredentialsError(error: unknown): void {
   }
 }
 
-export async function submitTemplateForApproval(
+export async function prepareTemplateDraft(
   organization: Organization,
   key: OrganizationWhatsAppTemplateKey,
-  rawBody: unknown
+  rawName: unknown,
+  rawBody: unknown,
+  rawVariables?: unknown
 ): Promise<Organization> {
   const mode = accountTemplateMode(organization);
-  const body = validateTemplateBody(key, rawBody ?? getTemplateText(key, mode).defaultBody, mode);
-  const credentials = requireCredentials(organization);
   const config = resolveWhatsAppNotificationConfig(organization);
+  const activeContract = resolveWhatsAppTemplateContract(organization, key, config);
+  const defaultText = getTemplateText(key, mode);
+  const defaultVariables =
+    activeContract.contentSid && activeContract.mode === mode
+      ? activeContract.variables
+      : defaultText.variables;
+  const variables = validateTemplateVariables(
+    key,
+    rawVariables === undefined ? defaultVariables : rawVariables,
+    mode
+  );
+  const defaultBody = remapTemplateBody(defaultText.defaultBody, defaultText.variables, variables);
+  const body = validateTemplateBody(key, rawBody === undefined ? defaultBody : rawBody, mode, variables);
+  const now = new Date();
+  const name = validateTemplateName(rawName, buildTemplateName(key, now));
   if (config.templateRequests?.[key]?.status === 'pending') {
     throw new BusinessError(
       'WHATSAPP_TEMPLATE_PENDING',
-      'Esta plantilla ya está en revisión. Espera la respuesta de WhatsApp.'
+      'Ya hay una versión pendiente de revisión en Meta para esta plantilla.'
     );
-  }
-
-  const now = new Date();
-  const name = buildTemplateName(key, now);
-  const button = getTemplateButton(key);
-  const buttonUrl = button ? resolveTemplateButtonUrl(key) : undefined;
-  if (button && !buttonUrl) {
-    throw new BusinessError(
-      'WHATSAPP_PORTAL_NOT_CONFIGURED',
-      'Configura PORTAL_BASE_URL con la dirección pública https del portal para pedir plantillas con botón.'
-    );
-  }
-  let contentSid: string;
-  try {
-    const template = {
-      friendlyName: name,
-      language: 'es',
-      body,
-      samples: buildTemplateSamples(key, mode),
-    };
-    contentSid =
-      button && buttonUrl
-        ? await whatsappService.createTemplate(credentials, {
-            ...template,
-            button: { title: button.title, url: buttonUrl },
-          })
-        : await whatsappService.createTextTemplate(credentials, template);
-  } catch (error) {
-    rethrowAsCredentialsError(error);
-    throw error;
-  }
-
-  try {
-    await whatsappService.submitTemplateForApproval(credentials, contentSid, name);
-  } catch (error) {
-    // Sin aprobación la plantilla no sirve: no se deja huérfana en la cuenta del cliente.
-    await whatsappService.deleteTemplate(credentials, contentSid).catch((deleteError) => {
-      console.error(`[WhatsApp] No se pudo borrar la plantilla ${contentSid}:`, deleteError);
-    });
-    throw error;
   }
 
   const request: OrganizationWhatsAppTemplateRequest = {
-    contentSid,
     name,
     body,
+    variables,
+    mode,
     status: 'pending',
-    submittedAt: now.toISOString(),
+    preparedAt: now.toISOString(),
   };
   return configStore(organization).mutateWhatsAppNotifications(organization.id, (current) => {
     const currentConfig = resolveWhatsAppNotificationConfig(current);
+    if (currentConfig.templateRequests?.[key]?.status === 'pending') {
+      throw new BusinessError(
+        'WHATSAPP_TEMPLATE_PENDING',
+        'Ya hay una versión pendiente de revisión en Meta para esta plantilla.'
+      );
+    }
     return {
       ...currentConfig,
-      templateModes: { ...currentConfig.templateModes, [key]: mode },
       templateRequests: { ...currentConfig.templateRequests, [key]: request },
     };
   });
 }
 
-export interface SubmitMissingTemplatesResult {
+export interface PrepareMissingTemplateDraftsResult {
   organization: Organization;
-  submitted: OrganizationWhatsAppTemplateKey[];
-  failed: { key: OrganizationWhatsAppTemplateKey; label: string; message: string }[];
+  prepared: OrganizationWhatsAppTemplateKey[];
 }
 
 /**
- * Solicita con el texto sugerido las plantillas que nunca se pidieron. Las rechazadas se dejan
- * fuera porque repetir el mismo texto volvería a fallar.
+ * Prepara los borradores que no tienen una versión activa ni otra pendiente.
  */
-export async function submitMissingTemplates(organization: Organization): Promise<SubmitMissingTemplatesResult> {
-  const config = resolveWhatsAppNotificationConfig(organization);
-  const result: SubmitMissingTemplatesResult = { organization, submitted: [], failed: [] };
+export async function prepareMissingTemplateDrafts(
+  organization: Organization
+): Promise<PrepareMissingTemplateDraftsResult> {
+  const mode = accountTemplateMode(organization);
+  const now = new Date();
+  const prepared: OrganizationWhatsAppTemplateKey[] = [];
+  const updated = await configStore(organization).mutateWhatsAppNotifications(organization.id, (current) => {
+    const config = resolveWhatsAppNotificationConfig(current);
+    const templateRequests = { ...config.templateRequests };
 
-  for (const key of WHATSAPP_CURRENT_TEMPLATE_KEYS) {
-    if (config.templates[key] || config.templateRequests?.[key]) continue;
+    for (const key of WHATSAPP_CURRENT_TEMPLATE_KEYS) {
+      if (config.templates[key] || templateRequests[key]) continue;
+      const text = getTemplateText(key, mode);
+      templateRequests[key] = {
+        name: buildTemplateName(key, now),
+        body: text.defaultBody,
+        variables: [...text.variables],
+        mode,
+        status: 'pending',
+        preparedAt: now.toISOString(),
+      };
+      prepared.push(key);
+    }
+
+    return { ...config, templateRequests };
+  });
+  return { organization: updated, prepared };
+}
+
+export async function activateTemplateWithSid(
+  organization: Organization,
+  key: OrganizationWhatsAppTemplateKey,
+  rawContentSid: unknown
+): Promise<Organization> {
+  const contentSid = typeof rawContentSid === 'string' ? rawContentSid.trim() : '';
+  if (!/^HX[0-9a-fA-F]{32}$/.test(contentSid)) {
+    throw new BusinessError(
+      'INVALID_DATA',
+      'El Content SID debe empezar por HX y tener 34 caracteres.'
+    );
+  }
+  requireCredentials(organization);
+
+  const config = resolveWhatsAppNotificationConfig(organization);
+  const request = config.templateRequests?.[key];
+  if (!request || request.status !== 'pending') {
+    throw new BusinessError(
+      'WHATSAPP_TEMPLATE_NOT_PENDING',
+      'No hay una versión pendiente de revisión para esta plantilla.'
+    );
+  }
+
+  const activeContract = resolveWhatsAppTemplateContract(organization, key, config);
+  const mode = request.mode ?? activeContract.mode;
+  const variables = validateTemplateVariables(
+    key,
+    request.variables ?? activeContract.variables,
+    mode
+  );
+  validateTemplateBody(key, request.body, mode, variables);
+
+  return configStore(organization).mutateWhatsAppNotifications(organization.id, (current) => {
+    const currentConfig = resolveWhatsAppNotificationConfig(current);
+    const currentRequest = currentConfig.templateRequests?.[key];
+    if (
+      !currentRequest ||
+      currentRequest.status !== 'pending' ||
+      currentRequest.name !== request.name ||
+      currentRequest.body !== request.body ||
+      currentRequest.mode !== request.mode ||
+      JSON.stringify(currentRequest.variables) !== JSON.stringify(request.variables)
+    ) {
+      throw new BusinessError(
+        'WHATSAPP_TEMPLATE_NOT_PENDING',
+        'La versión pendiente cambió mientras se registraba. Recarga la configuración e inténtalo de nuevo.'
+      );
+    }
+
+    const updatedRequest: OrganizationWhatsAppTemplateRequest = {
+      ...currentRequest,
+      contentSid,
+      status: 'approved',
+      reviewedAt: new Date().toISOString(),
+    };
+    delete updatedRequest.rejectionReason;
+
+    return {
+      ...currentConfig,
+      templates: { ...currentConfig.templates, [key]: contentSid },
+      templateModes: { ...currentConfig.templateModes, [key]: mode },
+      templateContracts: {
+        ...currentConfig.templateContracts,
+        [key]: {
+          contentSid,
+          name: request.name,
+          body: request.body,
+          variables,
+          mode,
+        },
+      },
+      templateRequests: {
+        ...currentConfig.templateRequests,
+        [key]: updatedRequest,
+      },
+    };
+  });
+}
+
+export async function reviewTemplateDraft(
+  organization: Organization,
+  key: OrganizationWhatsAppTemplateKey,
+  status: 'approved' | 'rejected',
+  rejectionReason?: string
+): Promise<Organization> {
+  const config = resolveWhatsAppNotificationConfig(organization);
+  const request = config.templateRequests?.[key];
+  if (!request || request.status !== 'pending') {
+    throw new BusinessError(
+      'WHATSAPP_TEMPLATE_NOT_PENDING',
+      'No hay una versión pendiente de revisión en Meta para esta plantilla.'
+    );
+  }
+
+  let contentSid = request.contentSid;
+  const activeContract = resolveWhatsAppTemplateContract(organization, key, config);
+  const mode = request.mode ?? activeContract.mode;
+  const variables = validateTemplateVariables(
+    key,
+    request.variables ?? activeContract.variables,
+    mode
+  );
+  if (status === 'approved' && !contentSid) {
+    const body = validateTemplateBody(key, request.body, mode, variables);
+    const credentials = requireCredentials(organization);
+    const button = getTemplateButton(key);
+    const buttonUrl = button ? resolveTemplateButtonUrl(key, mode, variables) : undefined;
+    if (button && !buttonUrl) {
+      throw new BusinessError(
+        'WHATSAPP_PORTAL_NOT_CONFIGURED',
+        'Configura PORTAL_BASE_URL con la dirección pública https del portal para configurar plantillas con botón.'
+      );
+    }
+
     try {
-      result.organization = await submitTemplateForApproval(result.organization, key, undefined);
-      result.submitted.push(key);
+      const template = {
+        friendlyName: request.name,
+        language: 'es',
+        body,
+        samples: buildTemplateSamples(key, mode, {}, variables),
+      };
+      contentSid =
+        button && buttonUrl
+          ? await whatsappService.createTemplate(credentials, {
+              ...template,
+              button: { title: button.title, url: buttonUrl },
+            })
+          : await whatsappService.createTextTemplate(credentials, template);
     } catch (error) {
-      // Con credenciales rechazadas fallarían todas: se informa una sola vez.
-      if (error instanceof BusinessError && error.code === 'INVALID_TWILIO_CREDENTIALS') throw error;
-      const twilioError = extractTwilioError(error);
-      if (!twilioError && !(error instanceof BusinessError)) throw error;
-      result.failed.push({
-        key,
-        label: WHATSAPP_TEMPLATE_CATALOG[key].label,
-        message: twilioError
-          ? describeWhatsAppError(twilioError.code, twilioError.message)
-          : (error as BusinessError).message,
-      });
+      rethrowAsCredentialsError(error);
+      throw error;
     }
   }
-  return result;
-}
 
-function toRequestStatus(twilioStatus: string): WhatsAppTemplateRequestStatus {
-  if (twilioStatus === 'approved') return 'approved';
-  if (twilioStatus === 'rejected') return 'rejected';
-  if (twilioStatus === 'paused' || twilioStatus === 'disabled') return 'blocked';
-  return 'pending';
-}
+  const reviewedAt = new Date().toISOString();
+  return configStore(organization).mutateWhatsAppNotifications(organization.id, (current) => {
+    const currentConfig = resolveWhatsAppNotificationConfig(current);
+    const currentRequest = currentConfig.templateRequests?.[key];
+    if (
+      !currentRequest ||
+      currentRequest.status !== 'pending' ||
+      currentRequest.name !== request.name ||
+      currentRequest.body !== request.body ||
+      currentRequest.mode !== request.mode ||
+      JSON.stringify(currentRequest.variables) !== JSON.stringify(request.variables)
+    ) {
+      throw new BusinessError(
+        'WHATSAPP_TEMPLATE_NOT_PENDING',
+        'La versión pendiente cambió mientras se procesaba. Recarga la configuración e inténtalo de nuevo.'
+      );
+    }
 
-/**
- * Consulta las plantillas en revisión y activa las aprobadas. Un fallo de Twilio deja la
- * solicitud pendiente para el siguiente intento: nunca interrumpe a quien la llama.
- */
-export async function syncPendingTemplateRequests(organization: Organization): Promise<Organization> {
-  const requests = organization.whatsappNotifications?.templateRequests;
-  const credentials = resolveTwilioCredentials(organization);
-  if (!requests || !credentials) return organization;
-
-  const pending = WHATSAPP_TEMPLATE_KEYS.filter((key) => requests[key]?.status === 'pending');
-  if (pending.length === 0) return organization;
-
-  const changes = new Map<
-    OrganizationWhatsAppTemplateKey,
-    { contentSid: string; status: WhatsAppTemplateRequestStatus; rejectionReason?: string }
-  >();
-  await Promise.all(
-    pending.map(async (key) => {
-      const contentSid = requests[key]!.contentSid;
-      try {
-        const approval = await whatsappService.fetchTemplateApproval(credentials, contentSid);
-        const status = toRequestStatus(approval.status);
-        if (status !== 'pending') {
-          changes.set(key, { contentSid, status, rejectionReason: approval.rejectionReason });
-        }
-      } catch (error) {
-        console.error(`[WhatsApp] No se pudo consultar la plantilla ${contentSid}:`, error);
-      }
-    })
-  );
-  if (changes.size === 0) return organization;
-
-  try {
-    return await configStore(organization).mutateWhatsAppNotifications(organization.id, (current) => {
-      const config = resolveWhatsAppNotificationConfig(current);
-      const templates = { ...config.templates };
-      const templateRequests = { ...config.templateRequests };
-      for (const [key, change] of changes) {
-        const request = templateRequests[key];
-        // Pudo reemplazarse mientras se consultaba a Twilio.
-        if (request?.contentSid !== change.contentSid) continue;
-        templateRequests[key] = {
-          ...request,
-          status: change.status,
-          rejectionReason: change.rejectionReason,
-        };
-        if (change.status === 'approved') templates[key] = change.contentSid;
-      }
-      return { ...config, templates, templateRequests };
-    });
-  } catch (error) {
-    console.error(`[WhatsApp] No se pudieron guardar las plantillas de ${organization.id}:`, error);
-    return organization;
-  }
+    const updatedRequest: OrganizationWhatsAppTemplateRequest = {
+      ...currentRequest,
+      ...(status === 'approved' && contentSid ? { contentSid } : {}),
+      status,
+      reviewedAt,
+    };
+    delete updatedRequest.rejectionReason;
+    if (status === 'rejected' && rejectionReason?.trim()) {
+      updatedRequest.rejectionReason = rejectionReason.trim();
+    }
+    const templateRequests = {
+      ...currentConfig.templateRequests,
+      [key]: updatedRequest,
+    };
+    const templates =
+      status === 'approved' && contentSid
+        ? { ...currentConfig.templates, [key]: contentSid }
+        : currentConfig.templates;
+    if (status !== 'approved' || !contentSid) {
+      return { ...currentConfig, templates, templateRequests };
+    }
+    return {
+      ...currentConfig,
+      templates,
+      templateModes: { ...currentConfig.templateModes, [key]: mode },
+      templateContracts: {
+        ...currentConfig.templateContracts,
+        [key]: {
+          contentSid,
+          name: request.name,
+          body: request.body,
+          variables,
+          mode,
+        },
+      },
+      templateRequests,
+    };
+  });
 }
 
 export function toTemplateVariablesResponse(variables: readonly WhatsAppTemplateVariable[]) {
   return variables.map((variable, index) => ({
+    key: variable,
     placeholder: `{{${index + 1}}}`,
     description: describeTemplateVariable(variable),
     sample: sampleTemplateVariable(variable),
@@ -328,25 +486,65 @@ export function toTemplatesResponse(organization: Organization) {
   return {
     templates: WHATSAPP_CURRENT_TEMPLATE_KEYS.map((key) => {
       const definition = WHATSAPP_TEMPLATE_CATALOG[key];
-      const templateMode = resolveWhatsAppTemplateMode(organization, key);
-      const text = getTemplateText(key, templateMode);
+      const availableVariables = [
+        ...new Set([
+          ...getTemplateText(key, 'own').variables,
+          ...getTemplateText(key, 'platform').variables,
+        ]),
+      ].map((variable) => ({
+        key: variable,
+        description: describeTemplateVariable(variable),
+        sample: sampleTemplateVariable(variable),
+        scope: templateVariableScope(variable),
+      }));
+      const activeContract = resolveWhatsAppTemplateContract(organization, key, config);
+      const text = getTemplateText(key, activeContract.mode);
+      const request = config.templateRequests?.[key];
+      const requestMode = request?.mode ?? activeContract.mode;
+      const requestVariables =
+        request?.variables ??
+        (requestMode === activeContract.mode
+          ? activeContract.variables
+          : getTemplateText(key, requestMode).variables);
+      const buttonVariables = request?.status === 'pending' ? requestVariables : activeContract.variables;
+      const buttonMode = request?.status === 'pending' ? requestMode : activeContract.mode;
       const button = definition.button;
-      const buttonIndex = button ? text.variables.indexOf(button.variable) + 1 : undefined;
+      const buttonIndex = button ? buttonVariables.indexOf(button.variable) + 1 : undefined;
+      const buttonUrlTemplate =
+        button && buttonIndex
+          ? resolveTemplateButtonUrl(key, buttonMode, buttonVariables) ??
+            button.urlTemplate.replace('{{N}}', `{{${buttonIndex}}}`)
+          : undefined;
+      const activeBody =
+        activeContract.body ??
+        (request?.status === 'approved' && request.contentSid === activeContract.contentSid ? request.body : undefined);
       return {
         key,
         label: definition.label,
-        defaultBody: text.defaultBody,
-        variables: toTemplateVariablesResponse(text.variables),
+        defaultName: definition.templateName,
+        defaultBody: remapTemplateBody(text.defaultBody, text.variables, activeContract.variables),
+        variables: toTemplateVariablesResponse(activeContract.variables),
+        availableVariables,
+        activeBody,
+        activeContractStored: activeContract.stored,
         // Si una regla activa la envía sola: sin ella, ese aviso no sale.
         required: definition.requiredWhen?.(config.rules) ?? false,
         activeContentSid: config.templates[key] ?? null,
-        request: config.templateRequests?.[key] ?? null,
+        request: request
+          ? {
+              ...request,
+              variables: requestVariables,
+              mode: requestMode,
+            }
+          : null,
         maxBodyLength: definition.maxBodyLength,
-        ...(button && buttonIndex
+        ...(button && buttonIndex && buttonUrlTemplate
           ? {
               button: {
                 title: button.title,
-                sampleUrl: (resolveTemplateButtonUrl(key) ?? button.urlTemplate).replace(
+                variable: button.variable,
+                urlTemplate: buttonUrlTemplate,
+                sampleUrl: buttonUrlTemplate.replace(
                   `{{${buttonIndex}}}`,
                   sampleTemplateVariable(button.variable)
                 ),
@@ -481,25 +679,33 @@ export async function assertTwilioCredentialsAccepted(credentials: TwilioCredent
 export function pickTestTemplate(
   config: OrganizationWhatsAppConfig,
   mode: WhatsAppMode = 'own',
-  organizationName?: string
+  organizationName?: string,
+  requestedKey?: OrganizationWhatsAppTemplateKey
 ): { key: OrganizationWhatsAppTemplateKey; contentSid: string; variables: Record<string, string> } {
   // Primero las plantillas actuales; las anteriores solo si ninguna de las nuevas está activa.
-  const key =
-    WHATSAPP_CURRENT_TEMPLATE_KEYS.find((candidate) => config.templates[candidate]) ??
-    WHATSAPP_TEMPLATE_KEYS.find((candidate) => config.templates[candidate]);
+  const key = requestedKey && config.templates[requestedKey]
+    ? requestedKey
+    : WHATSAPP_CURRENT_TEMPLATE_KEYS.find((candidate) => config.templates[candidate]) ??
+      WHATSAPP_TEMPLATE_KEYS.find((candidate) => config.templates[candidate]);
   if (!key) {
     throw new BusinessError(
       'WHATSAPP_TEMPLATE_REQUIRED',
       'Necesitas al menos una plantilla aprobada para enviar una prueba.'
     );
   }
+  const savedContract = config.templateContracts?.[key];
+  const activeContract =
+    savedContract?.contentSid === config.templates[key] ? savedContract : undefined;
+  const templateMode = activeContract?.mode ?? config.templateModes?.[key] ?? mode;
+  const variables = activeContract?.variables ?? getTemplateText(key, templateMode).variables;
   return {
     key,
     contentSid: config.templates[key]!,
     variables: buildTemplateSamples(
       key,
-      config.templateModes?.[key] ?? mode,
-      organizationName ? { organizationName } : {}
+      templateMode,
+      organizationName ? { organizationName } : {},
+      variables
     ),
   };
 }
@@ -530,11 +736,12 @@ export function resolveTemplateForSend(
       `La plantilla "${definition.label}" todavía no está activa. Actívala en Configuración › WhatsApp.`
     );
   }
-  const mode = resolveWhatsAppTemplateMode(organization, resolvedKey);
+  const contract = resolveWhatsAppTemplateContract(organization, resolvedKey, config);
+  const mode = contract.mode;
   // El negocio y el portal los pone el servidor: quien envía no puede hacerse pasar por otro.
   const raw = (context ?? {}) as Partial<Record<WhatsAppTemplateVariable, unknown>>;
   const provided: WhatsAppTemplateContext = {};
-  for (const variable of getTemplateText(resolvedKey, mode).variables) {
+  for (const variable of contract.variables) {
     const value = raw[variable];
     if (typeof value === 'string') provided[variable] = value;
     else if (typeof value === 'number' && Number.isFinite(value)) provided[variable] = String(value);
@@ -549,10 +756,9 @@ export function resolveTemplateForSend(
       if (Number.isFinite(amount)) provided.amount = formatWhatsAppCurrency(amount);
     }
     if (provided.dueDate) provided.dueDate = formatWhatsAppDate(provided.dueDate);
-    if (provided.coveredUntil) provided.coveredUntil = formatWhatsAppDate(provided.coveredUntil);
   }
 
-  const missing = getTemplateText(resolvedKey, mode).variables.filter((variable) => {
+  const missing = contract.variables.filter((variable) => {
     const value = provided[variable];
     return typeof value !== 'string' || !value.trim();
   });
@@ -562,7 +768,7 @@ export function resolveTemplateForSend(
       `Faltan datos para la plantilla "${definition.label}": ${missing.map(describeTemplateVariable).join(', ')}.`
     );
   }
-  return { contentSid, variables: buildTemplateVariables(resolvedKey, provided, mode) };
+  return { contentSid, variables: buildTemplateVariables(resolvedKey, provided, mode, contract.variables) };
 }
 
 export interface WhatsAppFailureGroup {

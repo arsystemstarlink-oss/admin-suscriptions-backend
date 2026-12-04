@@ -1,4 +1,8 @@
-import type { WhatsAppTemplateKey } from './whatsapp-templates';
+import type {
+  WhatsAppNotificationType,
+  WhatsAppTemplateKey,
+  WhatsAppTemplateVariable,
+} from './whatsapp-templates';
 
 export interface Identifiable {
   id: string;
@@ -23,10 +27,6 @@ export interface OrganizationWhatsAppRules {
   reminderDaysBefore: number[];
   dueDateWarningEnabled: boolean;
   suspensionNoticeEnabled: boolean;
-  /** Aviso el primer día en que un período pasa a vencido. Ausente en datos anteriores: true. */
-  overdueReminderEnabled: boolean;
-  /** Confirmación al registrar o aprobar un pago. Ausente en datos anteriores: true. */
-  paymentConfirmationEnabled: boolean;
 }
 
 export type OrganizationWhatsAppTemplates = Partial<Record<WhatsAppTemplateKey, string>>;
@@ -35,24 +35,41 @@ export type OrganizationWhatsAppTemplateKey = WhatsAppTemplateKey;
 
 export type WhatsAppTemplateRequestStatus = 'pending' | 'approved' | 'rejected' | 'blocked';
 
-/** Solicitud de aprobación hecha desde la app. El SID solo pasa a `templates` al aprobarse. */
+/** Versión preparada para registrar manualmente en Meta antes de activarla en Twilio. */
 export interface OrganizationWhatsAppTemplateRequest {
-  contentSid: string;
+  /** Los registros antiguos ya tenían un SID antes de confirmarse la aprobación. */
+  contentSid?: string;
   name: string;
   body: string;
+  /** Contrato de esta versión, en el orden posicional que consumirá Twilio. */
+  variables?: WhatsAppTemplateVariable[];
+  mode?: WhatsAppMode;
   status: WhatsAppTemplateRequestStatus;
   rejectionReason?: string;
-  submittedAt: string;
+  preparedAt?: string;
+  reviewedAt?: string;
+  /** Compatibilidad con solicitudes creadas por versiones anteriores. */
+  submittedAt?: string;
 }
 
 /** Quién envía los avisos: la cuenta de la plataforma o la cuenta de Twilio de la organización. */
 export type WhatsAppMode = 'platform' | 'own';
+
+/** Contrato persistido junto al SID activo, para no inferirlo desde el nombre del aviso. */
+export interface OrganizationWhatsAppTemplateContract {
+  contentSid: string;
+  name: string;
+  body: string;
+  variables: WhatsAppTemplateVariable[];
+  mode: WhatsAppMode;
+}
 
 export interface OrganizationWhatsAppConfig {
   rules: OrganizationWhatsAppRules;
   templates: OrganizationWhatsAppTemplates;
   /** Orden de variables asociado a cada SID activo; permite conservar plantillas migradas. */
   templateModes?: Partial<Record<OrganizationWhatsAppTemplateKey, WhatsAppMode>>;
+  templateContracts?: Partial<Record<OrganizationWhatsAppTemplateKey, OrganizationWhatsAppTemplateContract>>;
   templateRequests?: Partial<Record<OrganizationWhatsAppTemplateKey, OrganizationWhatsAppTemplateRequest>>;
   /** Último mensaje de prueba enviado desde la configuración (ISO 8601). */
   lastTestAt?: string;
@@ -257,7 +274,7 @@ export interface Subscription {
 }
 
 export interface SubscriptionNotificationState {
-  type: WhatsAppTemplateKey;
+  type: WhatsAppNotificationType;
   status: MessageStatus;
   attemptedAt: string;
   updatedAt?: string;
@@ -344,7 +361,7 @@ export interface SchedulerLog {
 }
 
 export interface SchedulerNotificationFailure {
-  type: WhatsAppTemplateKey;
+  type: WhatsAppNotificationType;
   clientName: string;
   phone: string;
   errorCode?: number;
@@ -359,7 +376,7 @@ export interface WhatsAppMessage {
   organizationId?: string;
   clientId?: string;
   subscriptionId?: string;
-  notificationType?: WhatsAppTemplateKey;
+  notificationType?: WhatsAppNotificationType;
   phone: string;
   direction: MessageDirection;
   messageSid: string;

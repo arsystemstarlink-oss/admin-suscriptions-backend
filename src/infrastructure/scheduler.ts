@@ -35,7 +35,7 @@ import {
 import {
   resolveWhatsAppMode,
   resolveWhatsAppNotificationConfig,
-  resolveWhatsAppTemplateMode,
+  resolveWhatsAppTemplateContract,
 } from './whatsapp-configuration';
 import {
   describePlatformLimitReached,
@@ -44,7 +44,6 @@ import {
   recordPlatformSend,
   toSendingOrganization,
 } from './whatsapp-platform';
-import { syncPendingTemplateRequests } from './whatsapp-setup';
 import {
   buildTemplateVariables,
   formatWhatsAppCurrency,
@@ -232,8 +231,7 @@ async function runDailyJobForOrganizationUnlocked(
   if (!storedOrganization) {
     throw new Error(`Organización ${organizationId} no encontrada para el Daily Job.`);
   }
-  // Activa las plantillas aprobadas aunque nadie haya vuelto a abrir la configuración.
-  const organization = await syncPendingTemplateRequests(storedOrganization);
+  const organization = storedOrganization;
   if (organization.active === false) {
     console.info(`[Daily Job] Se omite la organización ${organizationId}: está desactivada.`);
     return { overdue: 0, generated: 0, suspended: 0, notifications: 0, errors: [] };
@@ -499,32 +497,6 @@ async function runDailyJobForOrganizationUnlocked(
     }
 
     if (finalSubscription.status === 'ACTIVE') {
-      // Aviso único al primer día vencido, solo si la suscripción sigue activa. Si se suspende
-      // en esta misma ejecución no se envía: ese caso lo cubre el aviso de suspensión.
-      if (
-        change.overduePeriodIds.length > 0 &&
-        notificationConfig?.rules.overdueReminderEnabled !== false
-      ) {
-        const client = clients.find((c) => c.id === subscription.clientId);
-        if (client) {
-          const debt = summarizeOverdue(subscriptionPeriods);
-          const notification = buildPendingNotification(
-            'overdueReminder',
-            client,
-            subscription,
-            currentPeriod,
-            {
-              planName: plansById.get(subscription.planId)?.name,
-              amount: debt.amount,
-              dueDate: debt.oldest,
-            },
-            notificationConfig,
-            sendingOrganization
-          );
-          if (notification) change.notifications.push(notification);
-        }
-      }
-
       // Un PENDING sigue vigente durante su día de corte: el ciclo avanza cuando pasa a
       // OVERDUE. El período de activación nunca vence, así que avanza al terminar ese día.
       const isActivationPeriod = activationPeriodIds.has(currentPeriod.id);
@@ -870,6 +842,7 @@ function buildNotificationVariables(
   organization?: Organization
 ): Record<string, string> {
   const legacy = isLegacyTemplate(type);
+  const contract = organization ? resolveWhatsAppTemplateContract(organization, type) : undefined;
   return buildTemplateVariables(
     type,
     {
@@ -889,7 +862,8 @@ function buildNotificationVariables(
       daysBefore: options.daysBefore === undefined ? undefined : String(options.daysBefore),
       portalSlug: organization?.slug,
     },
-    organization ? resolveWhatsAppTemplateMode(organization, type) : 'own'
+    contract?.mode ?? 'own',
+    contract?.variables
   );
 }
 
