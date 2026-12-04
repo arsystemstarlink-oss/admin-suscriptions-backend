@@ -22,7 +22,7 @@ describe('plantillas de cobranza', () => {
 
   it('conserva el texto exacto de la confirmación de pago', () => {
     expect(getTemplateText('paymentConfirmation').defaultBody).toBe(
-      'Hola {{1}}, tu pago de {{3}} del período {{4}} para el servicio {{5}} fue registrado por {{2}}. Estado del servicio: {{6}}. Tu servicio queda cubierto hasta el {{7}}. Gracias por tu pago. Puedes ver tu cuenta con el botón.'
+      'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Puedes ver tu cuenta con el botón.'
     );
     expect(buildTemplateVariables('paymentConfirmation', {
       clientName: 'Ana',

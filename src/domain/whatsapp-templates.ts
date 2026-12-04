@@ -70,11 +70,11 @@ const TEMPLATES = {
     label: 'Recordatorio de pago',
     templateName: 'cobranza_recordatorio_boton',
     defaultBody:
-      'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} (plan {{4}}) por {{5}} vence el {{6}}, en {{7}} días. Puedes ver tu cuenta y reportar tu pago con el botón.',
+      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* (plan {{4}}) por *{{5}}* vence el *{{6}}*, en *{{7}}* días.\n\nPuedes ver tu cuenta y reportar tu pago con el botón.',
     variables: ['clientName', 'organizationName', 'serviceCode', 'planName', 'amount', 'dueDate', 'daysBefore', 'portalSlug'],
     platform: {
       defaultBody:
-        'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} (plan {{4}}) por {{5}} vence el {{6}}, en {{7}} días. Puedes ver tu cuenta y reportar tu pago con el botón.',
+        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* (plan {{4}}) por *{{5}}* vence el *{{6}}*, en *{{7}}* días.\n\nPuedes ver tu cuenta y reportar tu pago con el botón.',
       variables: ['clientName', 'organizationName', 'serviceCode', 'planName', 'amount', 'dueDate', 'daysBefore', 'portalSlug'],
     },
     maxBodyLength: 640,
@@ -87,11 +87,11 @@ const TEMPLATES = {
     label: 'Recordatorio de pago (sin botón)',
     templateName: 'cobranza_recordatorio_sin_boton',
     defaultBody:
-      'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} (plan {{4}}) por {{5}} vence el {{6}}, en {{7}} días. Puedes reportar tu pago respondiendo a este mensaje.',
+      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* (plan {{4}}) por *{{5}}* vence el *{{6}}*, en *{{7}}* días.\n\nPuedes reportar tu pago respondiendo a este mensaje.',
     variables: ['clientName', 'organizationName', 'serviceCode', 'planName', 'amount', 'dueDate', 'daysBefore'],
     platform: {
       defaultBody:
-        'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} (plan {{4}}) por {{5}} vence el {{6}}, en {{7}} días. Puedes reportar tu pago respondiendo a este mensaje.',
+        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* (plan {{4}}) por *{{5}}* vence el *{{6}}*, en *{{7}}* días.\n\nPuedes reportar tu pago respondiendo a este mensaje.',
       variables: ['clientName', 'organizationName', 'serviceCode', 'planName', 'amount', 'dueDate', 'daysBefore'],
     },
     maxBodyLength: 1024,
@@ -101,11 +101,11 @@ const TEMPLATES = {
     label: 'Aviso de vencimiento',
     templateName: 'cobranza_vencimiento_boton',
     defaultBody:
-      'Hola {{1}}, te escribimos de {{2}}. Hoy vence el pago de tu servicio {{3}} (plan {{4}}) por {{5}}. Fecha límite: {{6}}. Para evitar la suspensión, reporta tu pago hoy con el botón.',
+      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nHoy vence el pago de tu servicio *{{3}}* (plan {{4}}) por *{{5}}*.\n\n*Fecha límite: {{6}}*\n\nPara evitar la suspensión, reporta tu pago hoy con el botón.',
     variables: ['clientName', 'organizationName', 'serviceCode', 'planName', 'amount', 'dueDate', 'portalSlug'],
     platform: {
       defaultBody:
-        'Hola {{1}}, te escribimos de {{2}}. Hoy vence el pago de tu servicio {{3}} (plan {{4}}) por {{5}}. Fecha límite: {{6}}. Para evitar la suspensión, reporta tu pago hoy con el botón.',
+        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nHoy vence el pago de tu servicio *{{3}}* (plan {{4}}) por *{{5}}*.\n\n*Fecha límite: {{6}}*\n\nPara evitar la suspensión, reporta tu pago hoy con el botón.',
       variables: ['clientName', 'organizationName', 'serviceCode', 'planName', 'amount', 'dueDate', 'portalSlug'],
     },
     maxBodyLength: 640,
@@ -117,11 +117,11 @@ const TEMPLATES = {
     label: 'Aviso de vencimiento (sin botón)',
     templateName: 'cobranza_vencimiento_sin_boton',
     defaultBody:
-      'Hola {{1}}, te escribimos de {{2}}. Hoy vence el pago de tu servicio {{3}} (plan {{4}}) por {{5}}. Fecha límite: {{6}}. Para evitar la suspensión, reporta tu pago hoy respondiendo a este mensaje.',
+      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nHoy vence el pago de tu servicio *{{3}}* (plan {{4}}) por *{{5}}*.\n\n*Fecha límite: {{6}}*\n\nPara evitar la suspensión, reporta tu pago hoy respondiendo a este mensaje.',
     variables: ['clientName', 'organizationName', 'serviceCode', 'planName', 'amount', 'dueDate'],
     platform: {
       defaultBody:
-        'Hola {{1}}, te escribimos de {{2}}. Hoy vence el pago de tu servicio {{3}} (plan {{4}}) por {{5}}. Fecha límite: {{6}}. Para evitar la suspensión, reporta tu pago hoy respondiendo a este mensaje.',
+        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nHoy vence el pago de tu servicio *{{3}}* (plan {{4}}) por *{{5}}*.\n\n*Fecha límite: {{6}}*\n\nPara evitar la suspensión, reporta tu pago hoy respondiendo a este mensaje.',
       variables: ['clientName', 'organizationName', 'serviceCode', 'planName', 'amount', 'dueDate'],
     },
     maxBodyLength: 1024,
@@ -131,11 +131,11 @@ const TEMPLATES = {
     label: 'Recordatorio de deuda vencida',
     templateName: 'cobranza_deuda_vencida_boton',
     defaultBody:
-      'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} por {{4}} venció el {{5}} y sigue pendiente. Regulariza hoy para evitar la suspensión. Puedes reportar tu pago con el botón.',
+      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* por *{{4}}* venció el *{{5}}* y sigue pendiente.\n\n_Regulariza hoy para evitar la suspensión._ Puedes reportar tu pago con el botón.',
     variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate', 'portalSlug'],
     platform: {
       defaultBody:
-        'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} por {{4}} venció el {{5}} y sigue pendiente. Regulariza hoy para evitar la suspensión. Puedes reportar tu pago con el botón.',
+        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* por *{{4}}* venció el *{{5}}* y sigue pendiente.\n\n_Regulariza hoy para evitar la suspensión._ Puedes reportar tu pago con el botón.',
       variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate', 'portalSlug'],
     },
     maxBodyLength: 640,
@@ -147,11 +147,11 @@ const TEMPLATES = {
     label: 'Recordatorio de deuda vencida (sin botón)',
     templateName: 'cobranza_deuda_vencida_sin_boton',
     defaultBody:
-      'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} por {{4}} venció el {{5}} y sigue pendiente. Regulariza hoy para evitar la suspensión. Puedes reportar tu pago respondiendo a este mensaje.',
+      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* por *{{4}}* venció el *{{5}}* y sigue pendiente.\n\n_Regulariza hoy para evitar la suspensión._ Puedes reportar tu pago respondiendo a este mensaje.',
     variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate'],
     platform: {
       defaultBody:
-        'Hola {{1}}, te escribimos de {{2}}. El pago de tu servicio {{3}} por {{4}} venció el {{5}} y sigue pendiente. Regulariza hoy para evitar la suspensión. Puedes reportar tu pago respondiendo a este mensaje.',
+        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl pago de tu servicio *{{3}}* por *{{4}}* venció el *{{5}}* y sigue pendiente.\n\n_Regulariza hoy para evitar la suspensión._ Puedes reportar tu pago respondiendo a este mensaje.',
       variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate'],
     },
     maxBodyLength: 1024,
@@ -161,11 +161,11 @@ const TEMPLATES = {
     label: 'Aviso de suspensión',
     templateName: 'cobranza_suspension_boton',
     defaultBody:
-      'Hola {{1}}, te escribimos de {{2}}. El servicio {{3}} fue suspendido por un saldo pendiente de {{4}} desde el {{5}}. Para reactivarlo, regulariza tu pago y repórtalo con el botón.',
+      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl servicio *{{3}}* fue *suspendido* por un saldo pendiente de *{{4}}* desde el *{{5}}*.\n\nPara reactivarlo, regulariza tu pago y repórtalo con el botón.',
     variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate', 'portalSlug'],
     platform: {
       defaultBody:
-        'Hola {{1}}, te escribimos de {{2}}. El servicio {{3}} fue suspendido por un saldo pendiente de {{4}} desde el {{5}}. Para reactivarlo, regulariza tu pago y repórtalo con el botón.',
+        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl servicio *{{3}}* fue *suspendido* por un saldo pendiente de *{{4}}* desde el *{{5}}*.\n\nPara reactivarlo, regulariza tu pago y repórtalo con el botón.',
       variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate', 'portalSlug'],
     },
     maxBodyLength: 640,
@@ -177,11 +177,11 @@ const TEMPLATES = {
     label: 'Aviso de suspensión (sin botón)',
     templateName: 'cobranza_suspension_sin_boton',
     defaultBody:
-      'Hola {{1}}, te escribimos de {{2}}. El servicio {{3}} fue suspendido por un saldo pendiente de {{4}} desde el {{5}}. Para reactivarlo, regulariza tu pago y responde a este mensaje con tu comprobante.',
+      'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl servicio *{{3}}* fue *suspendido* por un saldo pendiente de *{{4}}* desde el *{{5}}*.\n\nPara reactivarlo, regulariza tu pago y responde a este mensaje con tu comprobante.',
     variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate'],
     platform: {
       defaultBody:
-        'Hola {{1}}, te escribimos de {{2}}. El servicio {{3}} fue suspendido por un saldo pendiente de {{4}} desde el {{5}}. Para reactivarlo, regulariza tu pago y responde a este mensaje con tu comprobante.',
+        'Hola *{{1}}*, te escribimos de *{{2}}*.\n\nEl servicio *{{3}}* fue *suspendido* por un saldo pendiente de *{{4}}* desde el *{{5}}*.\n\nPara reactivarlo, regulariza tu pago y responde a este mensaje con tu comprobante.',
       variables: ['clientName', 'organizationName', 'serviceCode', 'amount', 'dueDate'],
     },
     maxBodyLength: 1024,
@@ -191,7 +191,7 @@ const TEMPLATES = {
     label: 'Confirmación de pago',
     templateName: 'cobranza_pago_confirmado_boton',
     defaultBody:
-      'Hola {{1}}, tu pago de {{3}} del período {{4}} para el servicio {{5}} fue registrado por {{2}}. Estado del servicio: {{6}}. Tu servicio queda cubierto hasta el {{7}}. Gracias por tu pago. Puedes ver tu cuenta con el botón.',
+      'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Puedes ver tu cuenta con el botón.',
     variables: [
       'clientName',
       'organizationName',
@@ -204,7 +204,7 @@ const TEMPLATES = {
     ],
     platform: {
       defaultBody:
-        'Hola {{1}}, tu pago de {{3}} del período {{4}} para el servicio {{5}} fue registrado por {{2}}. Estado del servicio: {{6}}. Tu servicio queda cubierto hasta el {{7}}. Gracias por tu pago. Puedes ver tu cuenta con el botón.',
+        'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Puedes ver tu cuenta con el botón.',
       variables: [
         'clientName',
         'organizationName',
@@ -225,11 +225,11 @@ const TEMPLATES = {
     label: 'Confirmación de pago (sin botón)',
     templateName: 'cobranza_pago_confirmado_sin_boton',
     defaultBody:
-      'Hola {{1}}, tu pago de {{3}} del período {{4}} para el servicio {{5}} fue registrado por {{2}}. Estado del servicio: {{6}}. Tu servicio queda cubierto hasta el {{7}}. Gracias por tu pago. Si tienes dudas, responde a este mensaje.',
+      'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Si tienes dudas, responde a este mensaje.',
     variables: ['clientName', 'organizationName', 'amount', 'periodLabel', 'serviceCode', 'serviceStatus', 'coveredUntil'],
     platform: {
       defaultBody:
-        'Hola {{1}}, tu pago de {{3}} del período {{4}} para el servicio {{5}} fue registrado por {{2}}. Estado del servicio: {{6}}. Tu servicio queda cubierto hasta el {{7}}. Gracias por tu pago. Si tienes dudas, responde a este mensaje.',
+        'Hola *{{1}}*, tu pago de *{{3}}* del período *{{4}}* para el servicio *{{5}}* fue registrado por *{{2}}*.\n\n*Estado del servicio: {{6}}*\n\nTu servicio queda cubierto hasta el *{{7}}*.\n\nGracias por tu pago. Si tienes dudas, responde a este mensaje.',
       variables: ['clientName', 'organizationName', 'amount', 'periodLabel', 'serviceCode', 'serviceStatus', 'coveredUntil'],
     },
     maxBodyLength: 1024,
