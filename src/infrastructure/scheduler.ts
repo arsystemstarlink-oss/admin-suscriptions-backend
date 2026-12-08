@@ -92,7 +92,7 @@ export interface NotificationFailure {
 
 export interface PendingNotification {
   client: { id: string; firstName: string; lastName: string; phone: string; dni?: string };
-  subscription: { id: string; kitNumber: string };
+  subscription: { id: string; kitNumber: string; nickname?: string };
   period: BillingPeriod;
   /** Clave real que se envía, ya resuelta entre la variante con botón, sin botón o la anterior. */
   type: NotificationType;
@@ -837,7 +837,7 @@ function summarizeOverdue(periods: BillingPeriod[]): { amount: number; oldest: D
 function buildNotificationVariables(
   type: NotificationType,
   client: NotificationClient,
-  subscription: { kitNumber: string },
+  subscription: { kitNumber: string; nickname?: string },
   options: NotificationOptions,
   organization?: Organization
 ): Record<string, string> {
@@ -846,7 +846,7 @@ function buildNotificationVariables(
   return buildTemplateVariables(
     type,
     {
-      clientName: `${client.firstName} ${client.lastName}`,
+      clientName: subscription.nickname?.trim() || `${client.firstName} ${client.lastName}`,
       organizationName: organization?.name,
       serviceCode: subscription.kitNumber,
       planName: options.planName,
@@ -952,7 +952,7 @@ async function sendNotificationWithThrottle(
 function buildPendingNotification(
   category: WhatsAppNotificationCategory,
   client: NotificationClient,
-  subscription: { id: string; kitNumber: string },
+  subscription: { id: string; kitNumber: string; nickname?: string },
   period: BillingPeriod,
   options: NotificationOptions,
   notificationConfig?: OrganizationWhatsAppConfig,

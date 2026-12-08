@@ -65,6 +65,7 @@ async function enrichPeriods(periods: BillingPeriod[], organizationId: string | 
         ? {
             id: subscription.id,
             kitNumber: subscription.kitNumber,
+            nickname: subscription.nickname,
             status: subscription.status,
           }
         : null,
@@ -175,6 +176,7 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
         ? {
             id: subscription.id,
             kitNumber: subscription.kitNumber,
+            nickname: subscription.nickname,
             status: subscription.status,
           }
         : null,
@@ -237,6 +239,7 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
         ? {
             id: subscription.id,
             kitNumber: subscription.kitNumber,
+            nickname: subscription.nickname,
             status: subscription.status,
           }
         : null,

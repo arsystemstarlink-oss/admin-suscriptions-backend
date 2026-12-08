@@ -47,6 +47,7 @@ export interface CreateSubscriptionDto {
   planId: string;
   kitNumber: string;
   accountNumber?: string;
+  nickname?: string | null;
   billingDay: number;
   maxOverduePeriods: number;
   activationDate?: string;
@@ -57,6 +58,7 @@ export interface UpdateSubscriptionDto {
   planId?: string;
   kitNumber?: string;
   accountNumber?: string;
+  nickname?: string | null;
   billingDay?: number;
   maxOverduePeriods?: number;
   status?: 'ACTIVE' | 'SUSPENDED';

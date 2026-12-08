@@ -420,11 +420,15 @@ describe('runDailyJobForOrganization (aislamiento por organización)', () => {
     expect(mockedBillingPeriods.create).not.toHaveBeenCalled();
   });
 
-  it('envía recordatorios en los días configurados por la organización', async () => {
+  it.each([
+    [undefined, 'Ana López'],
+    ['  Casa  ', 'Casa'],
+  ])('envía recordatorios con apodo %p y nombre %p', async (nickname, expectedName) => {
     const orgA = 'org_A';
     const subA = {
       ...makeSubscription(orgA),
       currentPeriodId: 'period_reminder',
+      nickname,
     };
     const period = {
       ...makePeriod(orgA, subA.id, 'period_reminder'),
@@ -487,7 +491,7 @@ describe('runDailyJobForOrganization (aislamiento por organización)', () => {
     expect(mockedWhatsApp.sendTemplate).toHaveBeenCalledWith(
       expect.objectContaining({
         templateName: 'HX_org_A_reminder',
-        variables: { '1': 'Ana López', '2': '2026-07-15', '3': `KIT-${orgA}` },
+        variables: { '1': expectedName, '2': '2026-07-15', '3': `KIT-${orgA}` },
       }),
       organization
     );

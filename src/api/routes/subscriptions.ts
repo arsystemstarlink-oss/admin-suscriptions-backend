@@ -193,6 +193,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
       plan,
       kitNumber: dto.kitNumber.toUpperCase(),
       accountNumber: dto.accountNumber,
+      nickname: dto.nickname?.trim() || undefined,
       billingDay: dto.billingDay,
       maxOverduePeriods: dto.maxOverduePeriods,
       registrationDate: new Date(),
@@ -469,6 +470,10 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
 
       if (dto.accountNumber !== undefined) {
         updated = { ...updated, accountNumber: dto.accountNumber };
+      }
+
+      if (dto.nickname !== undefined) {
+        updated = { ...updated, nickname: dto.nickname?.trim() || undefined };
       }
 
       if (dto.billingDay !== undefined) {

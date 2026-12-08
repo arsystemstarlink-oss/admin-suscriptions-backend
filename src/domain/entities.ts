@@ -244,6 +244,7 @@ export interface Subscription {
   planId: string;
   kitNumber: string;
   accountNumber?: string;
+  nickname?: string;
   billingDay: number;
   status: SubscriptionStatus;
   /**

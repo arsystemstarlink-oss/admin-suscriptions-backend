@@ -131,7 +131,7 @@ interface Plan {
 interface Subscription {
   id: string; organizationId: string;
   clientId: string; planId: string; kitNumber: string;
-  accountNumber?: string;
+  accountNumber?: string; nickname?: string;
   billingDay: number; status: SubscriptionStatus;
   suspensionSource?: 'AUTOMATIC' | 'MANUAL'; // solo con status SUSPENDED. AUTOMATIC: por deuda, se levanta al saldarla. MANUAL: solo la levanta un admin. Sin valor en documentos anteriores: se trata como AUTOMATIC
   maxOverduePeriods: number; activationDate?: string; createdAt: string;
@@ -190,7 +190,7 @@ interface SubscriptionWithDetails extends Subscription {
 }
 
 interface BillingPeriodWithDetails extends BillingPeriod {
-  subscription: Pick<Subscription, 'id' | 'kitNumber' | 'status'>;
+  subscription: Pick<Subscription, 'id' | 'kitNumber' | 'nickname' | 'status'>;
   client: Pick<Client, 'id' | 'firstName' | 'lastName' | 'phone' | 'dni' | 'email'>;
   plan: Pick<Plan, 'id' | 'name' | 'price'>;
 }
@@ -761,6 +761,7 @@ Lista por defecto todas las suscripciones de la organización, ordenadas alfabé
   planId: string;
   kitNumber: string;           // Codigo del servicio en formato libre (kit, ONT, contrato...); se convierte a UPPERCASE automaticamente
   accountNumber?: string;      // Cuenta en el proveedor, formato libre (ej: "ACC-8381534-78084-24")
+  nickname?: string | null;    // Apodo opcional de esta suscripción, máximo 100 caracteres
   billingDay: number;          // 1-30
   maxOverduePeriods: number;   // minimo 1
   activationDate?: string;     // Formato YYYY-MM-DD, no futura
@@ -773,10 +774,11 @@ Lista por defecto todas las suscripciones de la organización, ordenadas alfabé
 **PUT /subscriptions/:id**
 ```typescript
 // Request (partial)
-{ planId?: string; kitNumber?: string; accountNumber?: string; billingDay?: number; maxOverduePeriods?: number; status?: SubscriptionStatus }
+{ planId?: string; kitNumber?: string; accountNumber?: string; nickname?: string | null; billingDay?: number; maxOverduePeriods?: number; status?: SubscriptionStatus }
 // status: pasar de ACTIVE a SUSPENDED fija suspensionSource = MANUAL; volver a ACTIVE lo limpia y, si ningún período cubre el ciclo de hoy, crea uno PENDING (los meses suspendida no generan deuda)
 // billingDay: rige desde el ciclo siguiente, sin prorrateo. El ciclo de transición va del fin del actual al nuevo día de corte y dura al menos 28 días (de 20 a 5: 46 días; de 5 a 20: 46 días)
 // kitNumber se convierte a UPPERCASE automaticamente
+// nickname se recorta; null, vacío o solo espacios eliminan el apodo. Si se omite, se conserva.
 // Response 200 → Subscription
 ```
 

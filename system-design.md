@@ -143,6 +143,8 @@ planId:string
 
 kitNumber:string
 
+nickname?:string
+
 billingDay:number
 
 
@@ -154,6 +156,8 @@ status:
 createdAt:Date
 
 }
+El apodo es opcional y pertenece a la suscripción, no al cliente. En mensajes de esa
+suscripción sustituye al nombre del cliente; sin apodo se usa el nombre del cliente.
 Estados de Subscription
 ACTIVE
 

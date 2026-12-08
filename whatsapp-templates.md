@@ -55,6 +55,8 @@ Copiar la URL a mano en la consola de Twilio sigue siendo válido, y es la únic
 mensajes entrantes se gestionan desde un Messaging Service.
 
 Las credenciales, Content SID y reglas se administran desde `GET/PUT /api/whatsapp/config`.
+En los avisos automáticos de suscripción, `clientName` usa el apodo de esa suscripción
+si existe; de lo contrario usa el nombre completo del cliente.
 La cuenta propia y sus reglas quedan en el documento de la organización; la cuenta compartida y
 sus plantillas se guardan en `platform/whatsapp`. El Auth Token nunca se devuelve en la respuesta
 (solo `authTokenConfigured`). Un administrador solo puede modificar su organización; el

@@ -48,13 +48,14 @@ export class SubscriptionBusinessService {
     plan: Plan;
     kitNumber: string;
     accountNumber?: string;
+    nickname?: string;
     billingDay: number;
     maxOverduePeriods: number;
     registrationDate: Date;
     activationDate?: Date;
     historicalPayments?: HistoricalPaymentInput[];
   }): { subscription: Subscription; billingPeriods: BillingPeriod[]; summary: SubscriptionSummary } {
-    const { organizationId, clientId, plan, kitNumber, accountNumber, billingDay, maxOverduePeriods, registrationDate, activationDate, historicalPayments } = params;
+    const { organizationId, clientId, plan, kitNumber, accountNumber, nickname, billingDay, maxOverduePeriods, registrationDate, activationDate, historicalPayments } = params;
 
     if (!clientId) {
       throw new BusinessError('INVALID_CLIENT', 'El cliente es obligatorio.');
@@ -82,6 +83,7 @@ export class SubscriptionBusinessService {
       planId: plan.id,
       kitNumber,
       accountNumber,
+      nickname,
       billingDay,
       status: 'ACTIVE',
       maxOverduePeriods,

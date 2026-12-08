@@ -12,6 +12,7 @@ import publicRouter from '../api/routes/public';
 import { requireWritablePlan } from '../api/middleware/organization-plan-access';
 import { errorHandler } from '../api/middleware/error-handler';
 import { authService } from '../domain/auth-service';
+import { billingPeriodRepository } from '../infrastructure/repositories';
 import { isValidDateString } from '../domain/business-rules';
 import {
   syncOrganizationSchedule,
@@ -154,8 +155,10 @@ describe('validación de entrada y ciclo de vida', () => {
       ['POST', '/clients', { firstName: 'F', lastName: 'L', phone: '04120000000', dni: 123 }],
       ['POST', '/subscriptions', { planId: 'plan_1', kitNumber: 'K', billingDay: 1, maxOverduePeriods: 1 }],
       ['POST', '/subscriptions', { clientId: 'client_1', planId: 'plan_1', kitNumber: 5, billingDay: 1, maxOverduePeriods: 1 }],
+      ['POST', '/subscriptions', { clientId: 'client_1', planId: 'plan_1', kitNumber: 'K', billingDay: 1, maxOverduePeriods: 1, nickname: 123 }],
       ['PUT', '/subscriptions/sub_1', { status: 'CANCELLED' }],
       ['PUT', '/subscriptions/sub_1', { kitNumber: '   ' }],
+      ['PUT', '/subscriptions/sub_1', { nickname: 'a'.repeat(101) }],
       ['POST', '/billing-periods/period_1/pay', { paymentMethod: 'CASH', amount: '50', paidAt: today }],
     ])('%s %s rechaza un cuerpo inválido con 400 y no 500', async (method, path, body) => {
       fake.seed('subscriptions', subscription);
@@ -211,6 +214,72 @@ describe('validación de entrada y ciclo de vida', () => {
       });
 
       expect(response.status).toBe(201);
+    });
+
+    it('guarda el apodo por suscripción y lo devuelve en detalle y períodos', async () => {
+      const response = await send('POST', '/subscriptions', {
+        clientId: client.id,
+        planId: 'plan_1',
+        kitNumber: 'KIT-2',
+        billingDay: 1,
+        maxOverduePeriods: 2,
+        nickname: '  Casa  ',
+      });
+      expect(response.status).toBe(201);
+      const created = await response.json();
+      expect(created.subscription.nickname).toBe('Casa');
+      expect(fake.read('subscriptions', created.subscription.id)?.nickname).toBe('Casa');
+
+      const detail = await send('GET', `/subscriptions/${created.subscription.id}`);
+      expect((await detail.json()).subscription.nickname).toBe('Casa');
+      const periodDetail = await send('GET', `/billing-periods/${created.billingPeriods[0].id}`);
+      expect((await periodDetail.json()).subscription.nickname).toBe('Casa');
+      const listPage = jest.spyOn(billingPeriodRepository, 'listPage').mockResolvedValueOnce({
+        items: created.billingPeriods,
+        total: 1,
+        limit: 50,
+        offset: 0,
+        hasMore: false,
+        nextCursor: undefined,
+      });
+      try {
+        const periods = await send('GET', `/billing-periods?subscriptionId=${created.subscription.id}`);
+        expect((await periods.json()).periods[0].subscription.nickname).toBe('Casa');
+      } finally {
+        listPage.mockRestore();
+      }
+      const clientDetail = await send('GET', `/clients/${client.id}`);
+      expect((await clientDetail.json()).subscriptions[0].nickname).toBe('Casa');
+    });
+
+    it('mantiene apodos independientes entre suscripciones del mismo cliente', async () => {
+      fake.seed('subscriptions', { ...subscription, nickname: 'Casa' });
+      fake.seed('subscriptions', { ...subscription, id: 'sub_2', nickname: 'Oficina' });
+      const response = await send('PUT', `/subscriptions/${subscription.id}`, { nickname: null });
+      expect(response.status).toBe(200);
+      expect(fake.read('subscriptions', subscription.id)).not.toHaveProperty('nickname');
+      expect(fake.read('subscriptions', 'sub_2')?.nickname).toBe('Oficina');
+    });
+
+    it.each([null, '', '   '])('permite borrar el apodo con %p y conserva el nombre del cliente', async (nickname) => {
+      fake.seed('subscriptions', { ...subscription, nickname: 'Casa' });
+      fake.seed('billingPeriods', period);
+
+      const preserved = await send('PUT', `/subscriptions/${subscription.id}`, { maxOverduePeriods: 3 });
+      expect((await preserved.json()).nickname).toBe('Casa');
+      const cleared = await send('PUT', `/subscriptions/${subscription.id}`, { nickname });
+      expect(cleared.status).toBe(200);
+      expect(fake.read('subscriptions', subscription.id)).not.toHaveProperty('nickname');
+      expect(fake.read('clients', client.id)?.firstName).toBe('Ana');
+    });
+
+    it('permite cambiar el apodo de una suscripción existente', async () => {
+      fake.seed('subscriptions', subscription);
+      fake.seed('billingPeriods', period);
+      const response = await send('PUT', `/subscriptions/${subscription.id}`, { nickname: '  Oficina  ' });
+      expect(response.status).toBe(200);
+      expect((await response.json()).nickname).toBe('Oficina');
+      expect(fake.read('subscriptions', subscription.id)?.nickname).toBe('Oficina');
     });
 
     it('permite borrar la cédula con null', async () => {
