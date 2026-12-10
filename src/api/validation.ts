@@ -45,7 +45,7 @@ export const createSubscriptionSchema = z.object({
   clientId: requiredId,
   planId: requiredId,
   kitNumber: text(100).optional(),
-  accountNumber: optionalText(100),
+  accountNumber: optionalText(100).transform((value) => value?.replace(/^(?:ACC-)+/i, 'ACC-')),
   nickname: optionalText(100),
   billingDay: z.number().optional(),
   maxOverduePeriods: z.number().optional(),
@@ -56,7 +56,7 @@ export const createSubscriptionSchema = z.object({
 export const updateSubscriptionSchema = z.object({
   planId: requiredId.optional(),
   kitNumber: z.string().trim().min(1).max(100).optional(),
-  accountNumber: optionalText(100),
+  accountNumber: optionalText(100).transform((value) => value?.replace(/^(?:ACC-)+/i, 'ACC-')),
   nickname: optionalText(100),
   billingDay: z.number().optional(),
   maxOverduePeriods: z.number().optional(),
