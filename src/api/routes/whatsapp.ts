@@ -9,6 +9,8 @@ import {
   whatsappConversationRepository,
   clientRepository,
   subscriptionRepository,
+  planRepository,
+  billingPeriodRepository,
   organizationRepository,
   userRepository,
 } from '../../infrastructure/repositories';
@@ -170,6 +172,153 @@ async function resolveOrganizationFromWebhook(parsedTo: string): Promise<Organiz
   }
 }
 
+function abbreviatePeriodLabel(periodLabel: string): string {
+  return periodLabel
+    .split(/\s*-\s*/)
+    .map((month) => month.trim().slice(0, 3))
+    .join(' - ');
+}
+
+function formatWhatsAppCurrency(amount: number): string {
+  return `USD ${amount.toLocaleString('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+async function sendAutomaticWhatsAppReply(
+  organization: Organization,
+  phone: string,
+  body: string
+): Promise<void> {
+  try {
+    const sendingOrganization = await toSendingOrganization(organization);
+    const credentials = resolveTwilioCredentials(sendingOrganization);
+    if (!credentials) {
+      console.warn('[WhatsApp] Respuesta automática omitida: WhatsApp no está configurado.');
+      return;
+    }
+
+    assertPlatformQuotaAvailable(sendingOrganization);
+    const messageSid = await whatsappService.sendMessage({ to: phone, body }, sendingOrganization);
+    await recordPlatformSend(sendingOrganization);
+
+    const whatsappMsg: WhatsAppMessage = {
+      id: createId(),
+      organizationId: organization.id,
+      phone,
+      direction: 'OUTBOUND',
+      messageSid,
+      body,
+      status: 'SENT',
+      createdAt: new Date(),
+    };
+    await whatsappMessageRepository.create(whatsappMsg);
+
+    try {
+      await whatsappConversationRepository.upsertFromMessage(whatsappMsg, organization.id);
+    } catch (conversationError) {
+      console.error('[WhatsApp] Error actualizando conversación automática:', conversationError);
+    }
+  } catch (error) {
+    console.error('[WhatsApp] Error enviando respuesta automática:', error);
+  }
+}
+
+async function buildSubscriptionConsultation(
+  organizationId: string,
+  phone: string
+): Promise<string> {
+  const matchedClients = await clientRepository.listByFields(
+    [
+      ['organizationId', organizationId],
+      ['phone', phone],
+    ],
+    1
+  );
+  const client = matchedClients[0];
+
+  if (!client) {
+    return 'No encontramos una suscripción asociada a este número de WhatsApp.';
+  }
+
+  const subscriptions = await subscriptionRepository.listByClientId(client.id, organizationId);
+  if (subscriptions.length === 0) {
+    return `Hola ${client.firstName}, no tenemos suscripciones registradas a tu nombre.`;
+  }
+
+  const plans = await planRepository.listByIds(subscriptions.map((subscription) => subscription.planId), organizationId);
+  const plansById = new Map(plans.map((plan) => [plan.id, plan]));
+  const periods = await billingPeriodRepository.listBySubscriptionIds(
+    subscriptions.map((subscription) => subscription.id),
+    organizationId
+  );
+  const periodsBySubscription = new Map<string, typeof periods>();
+  periods.forEach((period) => {
+    periodsBySubscription.set(period.subscriptionId, [
+      ...(periodsBySubscription.get(period.subscriptionId) ?? []),
+      period,
+    ]);
+  });
+
+  const clientName = `${client.firstName} ${client.lastName}`.trim();
+  const sortedSubscriptions = subscriptions.slice().sort((a, b) => a.billingDay - b.billingDay);
+  const showIndividualNames =
+    sortedSubscriptions.length > 1 && sortedSubscriptions.some((subscription) => subscription.nickname?.trim());
+  const subscriptionSummaries = sortedSubscriptions.map((subscription, index) => {
+    const plan = plansById.get(subscription.planId);
+    const subscriptionPeriods = (periodsBySubscription.get(subscription.id) ?? [])
+      .slice()
+      .sort((a, b) => b.endDate.getTime() - a.endDate.getTime());
+    const paidPeriods = subscriptionPeriods.filter((period) => period.status === 'PAID');
+    const lastPayment =
+      paidPeriods
+        .filter((period) => period.paidAt)
+        .sort((a, b) => b.paidAt!.getTime() - a.paidAt!.getTime())[0]
+      ?? paidPeriods.sort((a, b) => b.endDate.getTime() - a.endDate.getTime())[0];
+    const unpaidPeriods = subscriptionPeriods
+      .filter((period) => period.status === 'OVERDUE' || period.status === 'PENDING')
+      .sort((a, b) => b.endDate.getTime() - a.endDate.getTime());
+    const mostRecentUnpaidPeriod = unpaidPeriods[0];
+    const accountNumber = subscription.accountNumber || subscription.kitNumber;
+    const lines = [
+      `*Número: ${String(index + 1).padStart(2, '0')}*`,
+      ...(showIndividualNames
+        ? [`*Nombre:* ${subscription.nickname?.trim() || clientName}`]
+        : []),
+      `*Cuenta:* (${accountNumber})`,
+      `*Plan:* ${plan?.name ?? 'Sin plan'}`,
+      `*Suscripción:* ${subscription.status === 'ACTIVE' ? 'Activa' : 'Suspendida'}`,
+      `*Corte:* ${subscription.billingDay} DCM`,
+    ];
+
+    if (lastPayment) {
+      const periodLabel = lastPayment.periodLabel
+        ? ` · ${abbreviatePeriodLabel(lastPayment.periodLabel)}`
+        : '';
+      lines.push(`*Últ. pago:* ${formatWhatsAppCurrency(lastPayment.amount)}${periodLabel}`);
+    } else {
+      lines.push('*Últ. pago:* Sin registros');
+    }
+
+    if (mostRecentUnpaidPeriod) {
+      const status = mostRecentUnpaidPeriod.status === 'OVERDUE' ? 'Venc.' : 'Pend.';
+      lines.push(`*${status}* ${abbreviatePeriodLabel(mostRecentUnpaidPeriod.periodLabel)} · *${formatWhatsAppCurrency(mostRecentUnpaidPeriod.amount)}*`);
+    } else {
+      lines.push('*Pend.:* Sin saldo pendiente');
+    }
+
+    return lines.join('\n');
+  });
+
+  return [
+    '*Estado de Cuenta*',
+    `Nombre: *${sortedSubscriptions.length === 1 ? sortedSubscriptions[0].nickname?.trim() || clientName : clientName}*`,
+    '',
+    subscriptionSummaries.join('\n\n'),
+  ].join('\n');
+}
+
 router.post('/webhook', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = whatsappService.parseIncomingMessage(req.body);
@@ -256,6 +405,17 @@ router.post('/webhook', async (req: Request, res: Response, next: NextFunction) 
         await whatsappConversationRepository.upsertFromMessage(whatsappMsg, inboxId);
       } catch (conversationError) {
         console.error('[WhatsApp] Error actualizando conversación entrante:', conversationError);
+      }
+    }
+
+    if (organization) {
+      const command = parsed.body.trim().toLowerCase();
+      if (command === '/consulta') {
+        const response = await buildSubscriptionConsultation(organization.id, parsed.from);
+        await sendAutomaticWhatsAppReply(organization, parsed.from, response);
+      } else {
+        const greeting = `Hola, soy el asistente automático de ${organization.name}. 👋\n\nMenú disponible:\n• /consulta - Consultar el estado de tu suscripción`;
+        await sendAutomaticWhatsAppReply(organization, parsed.from, greeting);
       }
     }
 
