@@ -404,6 +404,8 @@ export interface WhatsAppConversationRecord extends WhatsAppConversation {
   hasUnread?: boolean;
   /** Última vez que un admin marcó la conversación como leída. */
   lastReadAt?: Date;
+  /** Última vez que el bot envió automáticamente el menú a este teléfono. */
+  lastBotMenuSentAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }

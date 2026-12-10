@@ -190,13 +190,13 @@ async function sendAutomaticWhatsAppReply(
   organization: Organization,
   phone: string,
   body: string
-): Promise<void> {
+): Promise<boolean> {
   try {
     const sendingOrganization = await toSendingOrganization(organization);
     const credentials = resolveTwilioCredentials(sendingOrganization);
     if (!credentials) {
       console.warn('[WhatsApp] Respuesta automática omitida: WhatsApp no está configurado.');
-      return;
+      return false;
     }
 
     assertPlatformQuotaAvailable(sendingOrganization);
@@ -220,9 +220,27 @@ async function sendAutomaticWhatsAppReply(
     } catch (conversationError) {
       console.error('[WhatsApp] Error actualizando conversación automática:', conversationError);
     }
+    return true;
   } catch (error) {
     console.error('[WhatsApp] Error enviando respuesta automática:', error);
+    return false;
   }
+}
+
+const BOT_MENU_COOLDOWN_MS = 15 * 60 * 1000;
+
+function buildBotMenuMessage(organizationName: string): string {
+  return [
+    `👋 ¡Hola! Soy el asistente automático de *${organizationName}*.`,
+    '',
+    '*Menú disponible*',
+    '',
+    '🔎 */consulta* · Estado de tu suscripción',
+    '💳 */pagar* · Cómo y dónde pagar',
+    '🛠️ */soporte* · Hablar con una persona',
+    '',
+    'Escribe el comando que necesites.',
+  ].join('\n');
 }
 
 async function buildSubscriptionConsultation(
@@ -414,8 +432,20 @@ router.post('/webhook', async (req: Request, res: Response, next: NextFunction) 
         const response = await buildSubscriptionConsultation(organization.id, parsed.from);
         await sendAutomaticWhatsAppReply(organization, parsed.from, response);
       } else {
-        const greeting = `Hola, soy el asistente automático de ${organization.name}. 👋\n\nMenú disponible:\n• /consulta - Consultar el estado de tu suscripción`;
-        await sendAutomaticWhatsAppReply(organization, parsed.from, greeting);
+        const now = new Date();
+        const acquired = await whatsappConversationRepository.tryAcquireBotMenu(
+          organization.id,
+          parsed.from,
+          BOT_MENU_COOLDOWN_MS,
+          now
+        );
+        if (acquired) {
+          await sendAutomaticWhatsAppReply(
+            organization,
+            parsed.from,
+            buildBotMenuMessage(organization.name)
+          );
+        }
       }
     }
 

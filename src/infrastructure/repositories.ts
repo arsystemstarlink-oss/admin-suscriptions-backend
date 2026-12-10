@@ -1522,6 +1522,7 @@ export class WhatsAppConversationFirestoreRepository extends FirestoreRepository
       messageCount: data?.messageCount ?? 0,
       hasUnread: data?.hasUnread === true,
       lastReadAt: toDate(data?.lastReadAt),
+      lastBotMenuSentAt: toDate(data?.lastBotMenuSentAt),
       createdAt: toDate(data?.createdAt) ?? new Date(),
       updatedAt: toDate(data?.updatedAt) ?? new Date(),
     } as WhatsAppConversationRecord;
@@ -1699,6 +1700,37 @@ export class WhatsAppConversationFirestoreRepository extends FirestoreRepository
     this.upsertInCaches(updated);
     invalidateBadges(organizationId);
     return true;
+  }
+
+  async tryAcquireBotMenu(
+    organizationId: string,
+    phone: string,
+    cooldownMs: number,
+    now: Date = new Date()
+  ): Promise<boolean> {
+    const id = WhatsAppConversationFirestoreRepository.docId(organizationId, phone);
+    const docRef = this.db.collection(this.collectionName).doc(id);
+    const acquired = await this.db.runTransaction(async (transaction) => {
+      recordDocReads();
+      const snapshot = await transaction.get(docRef);
+      if (!snapshot.exists) {
+        return false;
+      }
+      const record = this.toRecord(snapshot.data(), id);
+      const lastSentAt = record.lastBotMenuSentAt?.getTime() ?? 0;
+      if (lastSentAt > 0 && now.getTime() - lastSentAt < cooldownMs) {
+        return false;
+      }
+      record.lastBotMenuSentAt = now;
+      record.updatedAt = record.updatedAt.getTime() >= now.getTime()
+        ? record.updatedAt
+        : now;
+      recordWrite();
+      transaction.set(docRef, this.serialize(record));
+      this.upsertInCaches(record);
+      return true;
+    });
+    return acquired;
   }
 
   /**

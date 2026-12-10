@@ -460,6 +460,33 @@ describe('rutas de configuración de WhatsApp', () => {
       ]);
     });
 
+    it('limita el menú automático a una vez por teléfono durante 15 minutos', async () => {
+      jest.spyOn(whatsappService, 'validateWebhook').mockReturnValue(true);
+      const sendMessage = jest.spyOn(whatsappService, 'sendMessage').mockResolvedValue('SM_menu');
+
+      await send('POST', '/webhook', {
+        From: 'whatsapp:+584120000000',
+        To: 'whatsapp:+584111111111',
+        Body: 'Hola',
+        MessageSid: 'SM_menu_first',
+      });
+      await send('POST', '/webhook', {
+        From: 'whatsapp:+584120000000',
+        To: 'whatsapp:+584111111111',
+        Body: '',
+        MessageSid: 'SM_menu_sticker',
+      });
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: '+584120000000',
+          body: expect.stringContaining('🔎 */consulta* · Estado de tu suscripción'),
+        }),
+        expect.anything()
+      );
+    });
+
     describe('a quién le llega un mensaje al número central', () => {
       const PHONE = '+584120000000';
       let sid = 0;
