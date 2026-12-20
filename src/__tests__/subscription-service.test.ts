@@ -216,7 +216,7 @@ describe('SubscriptionBusinessService', () => {
 
       expect(result.summary.overduePeriods).toBe(1);
       expect(result.summary.pendingPeriods).toBe(2);
-      expect(result.summary.totalPending).toBe(100);
+      expect(result.summary.totalPending).toBe(150);
       expect(result.subscription.status).toBe('ACTIVE');
 
       jest.useRealTimers();
@@ -595,7 +595,7 @@ describe('SubscriptionBusinessService', () => {
       expect(result.billingPeriods[2].status).toBe('OVERDUE');
       expect(result.summary.overduePeriods).toBe(2);
       expect(result.summary.pendingPeriods).toBe(1);
-      expect(result.summary.totalPending).toBe(50);
+      expect(result.summary.totalPending).toBe(150);
 
       jest.useRealTimers();
     });

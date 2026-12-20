@@ -318,7 +318,9 @@ async function buildSubscriptionConsultation(
     const unpaidPeriods = subscriptionPeriods
       .filter((period) => period.status === 'OVERDUE' || period.status === 'PENDING')
       .sort((a, b) => b.endDate.getTime() - a.endDate.getTime());
-    const mostRecentUnpaidPeriod = unpaidPeriods[0];
+    const totalUnpaid = unpaidPeriods.reduce((sum, period) => sum + period.amount, 0);
+    const overdueCount = unpaidPeriods.filter((period) => period.status === 'OVERDUE').length;
+    const pendingCount = unpaidPeriods.filter((period) => period.status === 'PENDING').length;
     const accountNumber = subscription.accountNumber || subscription.kitNumber;
     const lines = [
       `*Número: ${String(index + 1).padStart(2, '0')}*`,
@@ -340,9 +342,12 @@ async function buildSubscriptionConsultation(
       lines.push('*Últ. pago:* Sin registros');
     }
 
-    if (mostRecentUnpaidPeriod) {
-      const status = mostRecentUnpaidPeriod.status === 'OVERDUE' ? 'Venc.' : 'Pend.';
-      lines.push(`*${status}* ${abbreviatePeriodLabel(mostRecentUnpaidPeriod.periodLabel)} · *${formatWhatsAppCurrency(mostRecentUnpaidPeriod.amount)}*`);
+    if (unpaidPeriods.length > 0) {
+      const details = [
+        overdueCount > 0 ? `${overdueCount} vencido${overdueCount === 1 ? '' : 's'}` : null,
+        pendingCount > 0 ? `${pendingCount} pendiente${pendingCount === 1 ? '' : 's'}` : null,
+      ].filter(Boolean).join(', ');
+      lines.push(`*Saldo pendiente:* *${formatWhatsAppCurrency(totalUnpaid)}* (${details})`);
     } else {
       lines.push('*Pend.:* Sin saldo pendiente');
     }

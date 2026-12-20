@@ -818,18 +818,22 @@ interface NotificationOptions {
   daysBefore?: number;
 }
 
-/** Total vencido y fecha del período vencido más antiguo. */
+/** Total pendiente (incluye vencidos) y fecha del período vencido más antiguo. */
 function summarizeOverdue(periods: BillingPeriod[]): { amount: number; oldest: Date } {
-  const overdue = periods.filter((period) => period.status === 'OVERDUE');
-  if (overdue.length === 0) {
+  const unpaid = periods.filter(
+    (period) => period.status === 'PENDING' || period.status === 'OVERDUE'
+  );
+  const overdue = unpaid.filter((period) => period.status === 'OVERDUE');
+  if (unpaid.length === 0) {
     return { amount: 0, oldest: new Date(0) };
   }
-  const oldest = overdue.reduce(
+  const oldestSource = overdue.length > 0 ? overdue : unpaid;
+  const oldest = oldestSource.reduce(
     (current, period) => (period.endDate < current ? period.endDate : current),
-    overdue[0].endDate
+    oldestSource[0].endDate
   );
   return {
-    amount: overdue.reduce((total, period) => total + period.amount, 0),
+    amount: unpaid.reduce((total, period) => total + period.amount, 0),
     oldest,
   };
 }

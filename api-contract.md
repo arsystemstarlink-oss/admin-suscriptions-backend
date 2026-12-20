@@ -748,7 +748,8 @@ Lista por defecto todas las suscripciones de la organización, ordenadas alfabé
   billingPeriods: BillingPeriod[];
   summary: {
     totalPeriods: number; paidPeriods: number; pendingPeriods: number;
-    overduePeriods: number; totalPaid: number; totalPending: number; hasDebt: boolean;
+    overduePeriods: number; totalPaid: number; totalPending: number; // suma de PENDING + OVERDUE
+    hasDebt: boolean;
   };
 }
 ```

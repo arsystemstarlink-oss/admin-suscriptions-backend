@@ -323,6 +323,7 @@ export class SubscriptionBusinessService {
     const paidPeriods = periods.filter((p) => p.status === 'PAID');
     const pendingPeriods = periods.filter((p) => p.status === 'PENDING');
     const overduePeriods = periods.filter((p) => p.status === 'OVERDUE');
+    const unpaidPeriods = [...pendingPeriods, ...overduePeriods];
 
     return {
       totalPeriods: periods.length,
@@ -330,7 +331,7 @@ export class SubscriptionBusinessService {
       pendingPeriods: pendingPeriods.length,
       overduePeriods: overduePeriods.length,
       totalPaid: paidPeriods.reduce((sum, p) => sum + p.amount, 0),
-      totalPending: pendingPeriods.reduce((sum, p) => sum + p.amount, 0),
+      totalPending: unpaidPeriods.reduce((sum, p) => sum + p.amount, 0),
     };
   }
 
