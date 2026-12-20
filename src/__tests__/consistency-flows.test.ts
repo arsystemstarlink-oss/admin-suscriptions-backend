@@ -511,6 +511,26 @@ describe('flujos de consistencia', () => {
       }
     });
 
+    it('consulta muestra el monto acumulado cuando solo existe un período pendiente', async () => {
+      const sendMessage = jest.spyOn(whatsappService, 'sendMessage').mockResolvedValue('SM_out_1');
+
+      try {
+        const response = await webhook('/consulta', 'SM_consulta_pending');
+
+        expect(response.status).toBe(200);
+        expect(sendMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            body: expect.stringContaining(
+              'Saldo pendiente:* *USD 50,00* (1 pendiente'
+            ),
+          }),
+          organization
+        );
+      } finally {
+        sendMessage.mockRestore();
+      }
+    });
+
     it('un estado atrasado no pisa uno más avanzado', async () => {
       fake.seed('whatsappMessages', message);
 
