@@ -137,6 +137,11 @@ export function createFakeFirestore() {
       const docs = this.matchingRefs().map(snapshot);
       return { docs, size: docs.length, empty: docs.length === 0 };
     }
+    count() {
+      return {
+        get: async () => ({ data: () => ({ count: this.matchingRefs().length }) }),
+      };
+    }
   }
 
   const db = {

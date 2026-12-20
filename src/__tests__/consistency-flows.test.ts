@@ -12,6 +12,7 @@ import { errorHandler } from '../api/middleware/error-handler';
 import { parsePagination } from '../api/validation';
 import { clientRepository, subscriptionRepository, userRepository, whatsappConversationRepository } from '../infrastructure/repositories';
 import { pushService } from '../infrastructure/push-service';
+import { whatsappService } from '../infrastructure/whatsapp-service';
 import { Client, User, WhatsAppMessage } from '../domain/entities';
 
 jest.mock('../infrastructure/firebase', () => {
@@ -415,12 +416,12 @@ describe('flujos de consistencia', () => {
   });
 
   describe('WhatsApp', () => {
-    const webhook = () =>
+    const webhook = (body = 'Hola', messageSid = 'SM_in_1') =>
       send('POST', '/communications/webhook', {
         From: 'whatsapp:+584120000000',
         To: 'whatsapp:+584111111111',
-        Body: 'Hola',
-        MessageSid: 'SM_in_1',
+        Body: body,
+        MessageSid: messageSid,
       });
     const callback = (status: string) =>
       send('POST', '/communications/status/SM_out_1', { MessageStatus: status, MessageSid: 'SM_out_1' });
@@ -436,13 +437,39 @@ describe('flujos de consistencia', () => {
     };
 
     it('un reintento del webhook no duplica el mensaje ni la notificación', async () => {
-      const first = await webhook();
-      const second = await webhook();
+      const sendMessage = jest.spyOn(whatsappService, 'sendMessage').mockResolvedValue('SM_out_1');
+      try {
+        const first = await webhook();
+        const second = await webhook();
 
-      expect([first.status, second.status]).toEqual([200, 200]);
-      expect(fake.all('whatsappMessages')).toHaveLength(1);
-      expect(fake.all('whatsappConversations')[0].messageCount).toBe(1);
-      expect(pushService.sendBroadcastToOrganization).toHaveBeenCalledTimes(1);
+        expect([first.status, second.status]).toEqual([200, 200]);
+        expect(fake.all('whatsappMessages')).toHaveLength(2);
+        expect(fake.all('whatsappConversations')[0].messageCount).toBe(2);
+        expect(pushService.sendBroadcastToOrganization).toHaveBeenCalledTimes(1);
+      } finally {
+        sendMessage.mockRestore();
+      }
+    });
+
+    it.each([
+      ['/pagar', 'adrianfermartinez6@gmail.com'],
+      ['/soporte', 'Deja tu consulta en este chat'],
+    ])('responde al comando %s con instrucciones específicas', async (command, expectedText) => {
+      const sendMessage = jest.spyOn(whatsappService, 'sendMessage').mockResolvedValue('SM_out_1');
+      try {
+        const response = await webhook(command, `SM_${command.slice(1)}`);
+
+        expect(response.status).toBe(200);
+        expect(sendMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            to: client.phone,
+            body: expect.stringContaining(expectedText),
+          }),
+          organization
+        );
+      } finally {
+        sendMessage.mockRestore();
+      }
     });
 
     it('un estado atrasado no pisa uno más avanzado', async () => {

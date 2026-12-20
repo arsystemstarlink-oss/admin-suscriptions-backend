@@ -130,6 +130,7 @@ async function main(): Promise<void> {
   const legacySuspensions: string[] = [];
   const likelyManual: string[] = [];
   const shortFirstPeriods: string[] = [];
+  const skippedMonths: string[] = [];
   const radarDrift: string[] = [];
   const noClient: string[] = [];
   let duplicatedAmount = 0;
@@ -185,6 +186,17 @@ async function main(): Promise<void> {
       }
     }
 
+    for (const period of list) {
+      const months = (period.end.getUTCFullYear() - period.start.getUTCFullYear()) * 12 +
+        period.end.getUTCMonth() - period.start.getUTCMonth();
+      if (months > 1) {
+        skippedMonths.push(
+          `sub ${subscription.id}: ${period.id} (${period.status}), ` +
+          `${period.start.toISOString().slice(0, 10)} a ${period.end.toISOString().slice(0, 10)}`
+        );
+      }
+    }
+
     if (latest) {
       const latestByStart = list[list.length - 1];
       if (
@@ -228,7 +240,12 @@ async function main(): Promise<void> {
     'Tienen menos vencidos que su máximo: un pago las reactivaría aunque se suspendieran a mano.',
     likelyManual
   );
-  report('Primeros períodos cortos', 'Cobrados como mes completo con la regla anterior.', shortFirstPeriods);
+  report('Primeros períodos cortos', 'Cobrados como mes completo; pueden ser válidos si el siguiente corte ya cae en el mes siguiente.', shortFirstPeriods);
+  report(
+    'Períodos que saltan meses calendario',
+    'Solo lectura: revisar manualmente antes de modificar períodos existentes, especialmente si están pagados.',
+    skippedMonths
+  );
   report('Radar desalineado', 'El resumen guardado no coincide con los períodos reales.', radarDrift);
   report('Suscripciones sin cliente', 'El cliente fue eliminado.', noClient);
   report('Períodos sin suscripción', 'La suscripción ya no existe.', orphanPeriods);

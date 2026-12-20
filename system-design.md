@@ -350,19 +350,21 @@ Período:
 5 Agosto
 Primer período de una suscripción retroactiva
 
-Va de la activación al siguiente día de corte. Si duraría menos de 28 días se une al ciclo siguiente, porque se cobra completo.
+Va de la activación al siguiente día de corte. Si ese corte cae en el mismo mes de la activación y duraría menos de 28 días, se usa el corte del mes siguiente, porque se cobra completo. Si el siguiente corte ya cae en el mes siguiente, nunca se salta ese mes, aunque el período sea corto. Si la activación cae en el día de corte, termina en el corte del mes siguiente.
 
 Ejemplo:
 
-Activación 4 Julio, corte 5:
+Activación 28 Noviembre, corte 5:
 
-4 Julio
+28 Noviembre
 -
-5 Agosto
+5 Diciembre
+
+El siguiente período va del 5 Diciembre al 5 Enero. Si la activación es 4 Julio y el corte es 5, el primer período termina el 5 Agosto (el corte de Julio está en el mismo mes y duraría un solo día).
 
 Cambio de fecha de corte
 
-Rige desde el ciclo siguiente, sin prorrateo. El ciclo de transición va del fin del actual al nuevo día de corte, se cobra completo y dura al menos 28 días.
+Rige desde el ciclo siguiente, sin prorrateo. El ciclo de transición va del fin del actual al nuevo día de corte del mes siguiente, aunque dure menos de 28 días. No se salta ningún mes calendario.
 
 Ejemplo:
 
@@ -370,7 +372,9 @@ Corte de 20 a 5, ciclo actual termina el 20 Agosto:
 
 20 Agosto
 -
-5 Octubre
+5 Septiembre
+
+Los cortes 29 y 30 se ajustan al último día de febrero si no existen. Ese día inicia el nuevo ciclo (por ejemplo, 28 Febrero - 30 Marzo); marzo vuelve al día configurado.
 
 6. Generación automática de períodos
 

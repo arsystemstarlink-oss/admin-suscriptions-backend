@@ -250,6 +250,10 @@ curl http://localhost:3000/health
 - Estado del scheduler
 - Intentos de login rate-limited
 
+Para revisar períodos existentes que saltan meses calendario, ejecutar `npm run audit:billing` (solo lectura; muestra IDs y fechas, no datos personales). La auditoría no corrige períodos, especialmente los ya pagados; revisar manualmente los resultados antes de cualquier modificación.
+
+Para corregir períodos pagados que saltaron exactamente un mes, ejecutar `npm run repair:billing-periods -- <periodId> [periodId...]` (simulación). Agregar `--apply` solo tras revisar el resultado. Conserva el pago y monto del período original, lo acorta al corte intermedio y crea ese mes intermedio con el mismo monto como `PENDING` u `OVERDUE` según su vencimiento; no duplica pagos. Recalcula el radar y la suspensión por deuda, registra eventos y actualiza las estadísticas de la organización. Los IDs se validan y corrigen juntos; si hay solapes, reportes pendientes en el original o un período intermedio existente que no coincide, no escribe nada. La ejecución repetida es segura.
+
 ## Backup
 
 ### Persistencia con Firebase Firestore

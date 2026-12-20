@@ -243,6 +243,27 @@ function buildBotMenuMessage(organizationName: string): string {
   ].join('\n');
 }
 
+function buildBotPaymentMessage(): string {
+  return [
+    '💳 *Opciones de pago*',
+    '',
+    '*USDT:* Transfiere en USDT el monto pendiente de tu cuenta a la cuenta de Binance asociada a *adrianfermartinez6@gmail.com*.',
+    '',
+    '*Pago Móvil:* Escribe */soporte* para consultar los datos disponibles y confirmar el monto.',
+    '',
+    'Consulta tu saldo con */consulta* y envía el comprobante por este chat.',
+  ].join('\n');
+}
+
+function buildBotSupportMessage(): string {
+  return [
+    '🛠️ *Soporte*',
+    '',
+    'Deja tu consulta en este chat y el equipo de soporte podrá atenderte.',
+    'Para pagar por Pago Móvil, solicita aquí los datos vigentes. Si ya pagaste, envía el comprobante.',
+  ].join('\n');
+}
+
 async function buildSubscriptionConsultation(
   organizationId: string,
   phone: string
@@ -431,6 +452,10 @@ router.post('/webhook', async (req: Request, res: Response, next: NextFunction) 
       if (command === '/consulta') {
         const response = await buildSubscriptionConsultation(organization.id, parsed.from);
         await sendAutomaticWhatsAppReply(organization, parsed.from, response);
+      } else if (command === '/pagar') {
+        await sendAutomaticWhatsAppReply(organization, parsed.from, buildBotPaymentMessage());
+      } else if (command === '/soporte') {
+        await sendAutomaticWhatsAppReply(organization, parsed.from, buildBotSupportMessage());
       } else {
         const now = new Date();
         const acquired = await whatsappConversationRepository.tryAcquireBotMenu(
@@ -489,12 +514,13 @@ router.get('/conversations', authenticateAdmin, async (req: Request, res: Respon
     const organizationId = requireOrganizationId(req);
     const records = await whatsappConversationRepository.listByOrganization(organizationId);
     const conversations = records.map(
-      ({ phone, clientId, profileName, lastMessage, messageCount }) => ({
+      ({ phone, clientId, profileName, lastMessage, messageCount, hasUnread }) => ({
         phone,
         clientId,
         profileName,
         lastMessage,
         messageCount,
+        hasUnread,
       })
     );
 

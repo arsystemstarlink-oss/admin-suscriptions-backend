@@ -70,4 +70,24 @@ describe('TtlMemoryCache', () => {
     cache.clear();
     expect(cache.get('b')).toBeUndefined();
   });
+
+  it('una carga invalidada no devuelve el valor viejo a la caché ni borra la nueva carga', async () => {
+    const cache = new TtlMemoryCache(1000);
+    let finishOld!: (value: number) => void;
+    let finishNew!: (value: number) => void;
+    let reloaded = false;
+    const old = cache.getOrLoad('k', () => new Promise<number>((resolve) => { finishOld = resolve; }));
+    cache.delete('k');
+    const fresh = cache.getOrLoad('k', () => new Promise<number>((resolve) => { finishNew = resolve; }));
+
+    finishOld(1);
+    expect(await old).toBe(1);
+    expect(cache.get('k')).toBeUndefined();
+    const shared = cache.getOrLoad('k', async () => { reloaded = true; return 3; });
+    finishNew(0);
+    expect(await fresh).toBe(0);
+    expect(await shared).toBe(0);
+    expect(reloaded).toBe(false);
+    expect(await cache.getOrLoad('k', async () => 3)).toBe(0);
+  });
 });

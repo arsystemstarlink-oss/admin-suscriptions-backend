@@ -31,6 +31,7 @@ export class TtlMemoryCache {
 
   delete(key: string): void {
     this.store.delete(key);
+    this.inflight.delete(key);
   }
 
   clear(): void {
@@ -55,11 +56,15 @@ export class TtlMemoryCache {
 
     const promise = loader()
       .then((value) => {
-        this.set(key, value, ttlMs);
+        if (this.inflight.get(key) === promise) {
+          this.set(key, value, ttlMs);
+        }
         return value;
       })
       .finally(() => {
-        this.inflight.delete(key);
+        if (this.inflight.get(key) === promise) {
+          this.inflight.delete(key);
+        }
       });
 
     this.inflight.set(key, promise);

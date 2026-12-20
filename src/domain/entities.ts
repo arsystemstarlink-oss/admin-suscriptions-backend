@@ -395,13 +395,13 @@ export interface WhatsAppConversation {
   profileName?: string;
   lastMessage: WhatsAppMessage;
   messageCount: number;
+  /** true cuando el último mensaje entrante no ha sido leído por un admin. */
+  hasUnread: boolean;
 }
 
 export interface WhatsAppConversationRecord extends WhatsAppConversation {
   id: string;
   organizationId: string;
-  /** true cuando el último mensaje entrante no ha sido leído por un admin. */
-  hasUnread?: boolean;
   /** Última vez que un admin marcó la conversación como leída. */
   lastReadAt?: Date;
   /** Última vez que el bot envió automáticamente el menú a este teléfono. */
@@ -429,6 +429,7 @@ export type DomainEventType =
   | 'subscription.suspended'
   | 'billing_period.overdue'
   | 'billing_period.paid'
+  | 'billing_period.corrected'
   | 'billing_period.generated'
   | 'payment_report.created'
   | 'payment_report.approved'

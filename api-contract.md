@@ -776,7 +776,7 @@ Lista por defecto todas las suscripciones de la organización, ordenadas alfabé
 // Request (partial)
 { planId?: string; kitNumber?: string; accountNumber?: string; nickname?: string | null; billingDay?: number; maxOverduePeriods?: number; status?: SubscriptionStatus }
 // status: pasar de ACTIVE a SUSPENDED fija suspensionSource = MANUAL; volver a ACTIVE lo limpia y, si ningún período cubre el ciclo de hoy, crea uno PENDING (los meses suspendida no generan deuda)
-// billingDay: rige desde el ciclo siguiente, sin prorrateo. El ciclo de transición va del fin del actual al nuevo día de corte y dura al menos 28 días (de 20 a 5: 46 días; de 5 a 20: 46 días)
+// billingDay: rige desde el ciclo siguiente, sin prorrateo. El ciclo de transición termina en el nuevo día de corte del mes siguiente, aunque dure menos de 28 días (de 20 a 5: 16 días en agosto). Nunca salta un mes calendario.
 // kitNumber se convierte a UPPERCASE automaticamente
 // nickname se recorta; null, vacío o solo espacios eliminan el apodo. Si se omite, se conserva.
 // Response 200 → Subscription
@@ -1153,6 +1153,9 @@ Se calcula con agregaciones `count()` de Firestore sobre `whatsappConversations`
 (campo `hasUnread`) y `paymentReports` (campo `status`), sin leer documentos.
 Reemplaza las llamadas separadas del frontend (`/payment-reports/count` +
 coleccion completa de conversaciones solo para contar).
+`unreadChats` cuenta conversaciones, no mensajes: se activa con un mensaje entrante
+real y permanece activa aunque el bot o un admin responda después. Se limpia al
+marcar la conversación como leída o al eliminarla. No se activa por mensajes salientes.
 
 ---
 
@@ -1372,11 +1375,17 @@ Daily Job continúa procesando períodos y estados, pero no envía los mensajes 
     profileName?: string; // nombre que Twilio reportó del remitente
     lastMessage: WhatsAppMessage;
     messageCount: number;
+    hasUnread: boolean;  // estado compartido de la organización; independiente de la dirección del último mensaje
   }[];
   total: number;
 }
 // Error 401: UNAUTHORIZED
 ```
+
+**POST /api/whatsapp/conversations/:phone/read** devuelve `{ success: true, read: boolean }`.
+`read` es `false` si no existe una conversación. Marca como leída la conversación de
+la organización, sin borrar mensajes ni reordenar el listado; los demás administradores
+ven el mismo estado. Un nuevo entrante vuelve a activarla.
 
 **GET /api/whatsapp/messages/:phone** (requiere `Authorization: Bearer {accessToken}`)
 ```typescript
@@ -1453,7 +1462,8 @@ POST /subscriptions
 { clientId, planId, kitNumber, billingDay: 6, maxOverduePeriods: 2, activationDate: "2026-01-05" }
 ```
 - Genera periodos desde activationDate hasta hoy
-- El primer periodo termina en el siguiente dia de corte; si duraria menos de 28 dias se une al ciclo siguiente, porque se cobra completo
+- El primer periodo termina en el siguiente dia de corte; si este cae en el mismo mes de activación y duraría menos de 28 días, se usa el corte del mes siguiente, porque se cobra completo. Si el siguiente corte ya cae en el mes siguiente, nunca se salta ese mes aunque sea corto (ej.: 28 Noviembre → 5 Diciembre → 5 Enero)
+- Si la activación cae en el día de corte, el primer período termina en el corte del mes siguiente. Los cortes 29 y 30 se ajustan al último día de febrero; ese día inicia el nuevo ciclo y marzo vuelve al día configurado.
 - El primer mes de activacion siempre nace `PENDING` (el cliente pago para activar, aunque el pago no este registrado aun)
 - Periodos siguientes pasados → `OVERDUE`, periodo actual → `PENDING` (maximo `maxOverduePeriods` vencidos)
 - Si overdueCount >= maxOverduePeriods → suscripcion `SUSPENDED` y NO se genera el periodo actual (los meses durante la suspension no generan deuda)

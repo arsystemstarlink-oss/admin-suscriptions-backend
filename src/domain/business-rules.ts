@@ -15,14 +15,12 @@ export const MONTH_NAMES_ES = [
   'Diciembre',
 ];
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MIN_FIRST_BILLING_CYCLE_DAYS = 28;
+
 export function isValidBillingDay(value: number): boolean {
   return Number.isInteger(value) && value >= 1 && value <= 30;
 }
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-/** Duración mínima de un ciclo cobrado completo: la del mes más corto. */
-const MIN_BILLING_CYCLE_DAYS = 28;
 
 export function getClampedBillingDate(year: number, month: number, billingDay: number): Date {
   const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
@@ -102,19 +100,11 @@ export function getBillingPeriodRange(referenceDate: Date, billingDay: number) {
   const month = referenceDate.getUTCMonth();
   const day = referenceDate.getUTCDate();
 
-  let startYear = year;
-  let startMonth = month;
+  const monthCutoff = getClampedBillingDate(year, month, billingDay);
+  const startMonth = day < monthCutoff.getUTCDate() ? month - 1 : month;
 
-  if (day < billingDay) {
-    startMonth = month - 1;
-    if (startMonth < 0) {
-      startMonth = 11;
-      startYear = year - 1;
-    }
-  }
-
-  const startDate = getClampedBillingDate(startYear, startMonth, billingDay);
-  const endDate = getClampedBillingDate(startYear, startMonth + 1, billingDay);
+  const startDate = getClampedBillingDate(year, startMonth, billingDay);
+  const endDate = getClampedBillingDate(year, startMonth + 1, billingDay);
 
   return {
     startDate,
@@ -143,8 +133,8 @@ export function isPeriodPastDue(endDate: Date, referenceDate: Date): boolean {
 
 /**
  * Fin del primer período de una suscripción retroactiva: el primer día de corte posterior
- * a la activación. Como se cobra completo, si duraría menos de MIN_BILLING_CYCLE_DAYS se
- * une al ciclo siguiente en lugar de cobrar un mes por unos pocos días.
+ * a la activación. Si está en el mismo mes y duraría menos de 28 días, se usa el corte
+ * del mes siguiente; si ya está en el mes siguiente nunca se salta ese mes.
  */
 export function getFirstBillingPeriodEnd(activationDate: Date, billingDay: number): Date {
   const year = activationDate.getUTCFullYear();
@@ -152,12 +142,14 @@ export function getFirstBillingPeriodEnd(activationDate: Date, billingDay: numbe
   const day = activationDate.getUTCDate();
 
   const monthCutoff = getClampedBillingDate(year, month, billingDay);
-  const firstMonth = monthCutoff.getTime() <= Date.UTC(year, month, day) ? month + 1 : month;
-  const end = getClampedBillingDate(year, firstMonth, billingDay);
-  const durationDays = (end.getTime() - activationDate.getTime()) / MS_PER_DAY;
-  return durationDays < MIN_BILLING_CYCLE_DAYS
-    ? getClampedBillingDate(year, firstMonth + 1, billingDay)
-    : end;
+  if (monthCutoff.getTime() <= Date.UTC(year, month, day)) {
+    return getClampedBillingDate(year, month + 1, billingDay);
+  }
+
+  const durationDays = (monthCutoff.getTime() - activationDate.getTime()) / MS_PER_DAY;
+  return durationDays < MIN_FIRST_BILLING_CYCLE_DAYS
+    ? getClampedBillingDate(year, month + 1, billingDay)
+    : monthCutoff;
 }
 
 /**
@@ -171,19 +163,12 @@ export function buildBillingPeriodId(subscriptionId: string, startDate: Date): s
 /**
  * Fin de un ciclo mensual anclado al día de corte. Se usa en todos los
  * encadenamientos (siguiente período, adelantos y períodos retroactivos).
- *
- * Si el día de corte cambió, el ciclo de transición nunca dura menos de
- * MIN_BILLING_CYCLE_DAYS: se cobra completo, así que se extiende al corte siguiente
- * en lugar de cobrar un mes por unos pocos días.
+ * Si el día de corte cambió, se toma el corte del mes siguiente, sin saltar meses.
  */
 export function getNextBillingPeriodEnd(periodStart: Date, billingDay: number): Date {
   const year = periodStart.getUTCFullYear();
   const month = periodStart.getUTCMonth();
-  const end = getClampedBillingDate(year, month + 1, billingDay);
-  const durationDays = (end.getTime() - periodStart.getTime()) / MS_PER_DAY;
-  return durationDays < MIN_BILLING_CYCLE_DAYS
-    ? getClampedBillingDate(year, month + 2, billingDay)
-    : end;
+  return getClampedBillingDate(year, month + 1, billingDay);
 }
 
 export function areSameDay(dateA: Date, dateB: Date): boolean {

@@ -222,6 +222,62 @@ describe('SubscriptionBusinessService', () => {
       jest.useRealTimers();
     });
 
+    it('no salta meses al activar cerca del corte ni al encadenar ciclos a través del año', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(Date.UTC(2027, 0, 10)));
+
+      const result = service.createSubscription({
+        organizationId: 'org_test_1',
+        clientId: testClient.id,
+        plan: testPlan,
+        kitNumber: 'KIT-YEAR',
+        billingDay: 5,
+        maxOverduePeriods: 3,
+        registrationDate: new Date(),
+        activationDate: new Date(Date.UTC(2026, 9, 28)),
+      });
+
+      expect(result.billingPeriods.map(({ startDate, endDate, periodLabel }) => [
+        startDate.toISOString().slice(0, 10),
+        endDate.toISOString().slice(0, 10),
+        periodLabel,
+      ])).toEqual([
+        ['2026-10-28', '2026-11-05', 'Octubre - Noviembre'],
+        ['2026-11-05', '2026-12-05', 'Noviembre - Diciembre'],
+        ['2026-12-05', '2027-01-05', 'Diciembre - Enero'],
+        ['2027-01-05', '2027-02-05', 'Enero - Febrero'],
+      ]);
+      expect(result.billingPeriods[0].status).toBe('PENDING');
+      expect(result.billingPeriods.slice(1, 3).map((period) => period.status)).toEqual(['OVERDUE', 'OVERDUE']);
+      expect(result.billingPeriods[3].status).toBe('PENDING');
+
+      jest.useRealTimers();
+    });
+
+    it('conserva Noviembre - Diciembre y Diciembre - Enero al activar a finales de noviembre', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(Date.UTC(2026, 11, 10)));
+
+      const result = service.createSubscription({
+        organizationId: 'org_test_1',
+        clientId: testClient.id,
+        plan: testPlan,
+        kitNumber: 'KIT-NOV',
+        billingDay: 5,
+        maxOverduePeriods: 3,
+        registrationDate: new Date(),
+        activationDate: new Date(Date.UTC(2026, 10, 28)),
+      });
+
+      expect(result.billingPeriods.map(({ periodLabel }) => periodLabel)).toEqual([
+        'Noviembre - Diciembre',
+        'Diciembre - Enero',
+      ]);
+      expect(result.billingPeriods[0].endDate).toEqual(new Date(Date.UTC(2026, 11, 5)));
+
+      jest.useRealTimers();
+    });
+
     it('debería rechazar fecha de activación futura', () => {
       jest.useFakeTimers();
       jest.setSystemTime(new Date(Date.UTC(2026, 6, 30)));
@@ -610,6 +666,41 @@ describe('SubscriptionBusinessService', () => {
       expect(nextPeriod.status).toBe('PENDING');
       expect(nextPeriod.amount).toBe(testPlan.price);
       expect(nextPeriod.startDate.getTime()).toBe(currentPeriod.endDate.getTime());
+
+      jest.useRealTimers();
+    });
+
+    it('no salta diciembre al generar el ciclo siguiente después de cambiar el corte', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(Date.UTC(2026, 10, 21)));
+
+      const subscription: Subscription = {
+        id: 'sub_1',
+        organizationId: 'org_test_1',
+        clientId: testClient.id,
+        planId: testPlan.id,
+        kitNumber: 'KIT-001',
+        billingDay: 5,
+        status: 'ACTIVE',
+        maxOverduePeriods: 2,
+        createdAt: new Date(),
+      };
+      const current: BillingPeriod = {
+        id: 'period_1',
+        organizationId: subscription.organizationId,
+        subscriptionId: subscription.id,
+        periodLabel: 'Octubre - Noviembre',
+        startDate: new Date(Date.UTC(2026, 9, 20)),
+        endDate: new Date(Date.UTC(2026, 10, 20)),
+        amount: testPlan.price,
+        status: 'PAID',
+        createdAt: new Date(),
+      };
+
+      const next = service.createNextBillingPeriod({ currentPeriod: current, subscription, plan: testPlan });
+      expect(next.periodLabel).toBe('Noviembre - Diciembre');
+      expect(next.startDate).toEqual(current.endDate);
+      expect(next.endDate).toEqual(new Date(Date.UTC(2026, 11, 5)));
 
       jest.useRealTimers();
     });
@@ -1151,6 +1242,26 @@ describe('SubscriptionBusinessService', () => {
       expect(second.status).toBe('PAID');
     });
 
+    it('no salta diciembre al adelantar después de un cambio de corte', () => {
+      const subscription = { ...makeActiveSubscription(), billingDay: 5 };
+      const anchor = {
+        ...makePaidAnchor(subscription.id),
+        startDate: new Date(Date.UTC(2026, 9, 20)),
+        endDate: new Date(Date.UTC(2026, 10, 20)),
+      };
+
+      const next = service.createAdvanceBillingPeriod({
+        anchorPeriod: anchor,
+        subscription,
+        plan: testPlan,
+        paymentMethod: 'CASH',
+        paidAt: new Date(Date.UTC(2026, 10, 20)),
+      });
+
+      expect(next.periodLabel).toBe('Noviembre - Diciembre');
+      expect(next.endDate).toEqual(new Date(Date.UTC(2026, 11, 5)));
+    });
+
     it('debería rechazar si la suscripción está suspendida', () => {
       const subscription = { ...makeActiveSubscription(), status: 'SUSPENDED' as const };
       const anchor = makePaidAnchor(subscription.id);
@@ -1529,16 +1640,15 @@ describe('Business Rules', () => {
   });
 
   describe('billing cycle anchoring', () => {
-    it('el primer periodo termina en un dia de corte y se une al siguiente si duraria menos de 28 dias', () => {
-      // Un día hasta el corte: se une al ciclo siguiente.
+    it('el primer periodo no salta el mes siguiente aunque queden pocos dias hasta su corte', () => {
       expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 4, 5)), 6)).toEqual(new Date(Date.UTC(2026, 5, 6)));
-      // 12 días hasta el corte: también se une.
-      expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 4, 25)), 6)).toEqual(new Date(Date.UTC(2026, 6, 6)));
-      // Activación en el día de corte: un mes completo.
+      expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 4, 25)), 6)).toEqual(new Date(Date.UTC(2026, 5, 6)));
       expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 4, 6)), 6)).toEqual(new Date(Date.UTC(2026, 5, 6)));
-      // Límite: 28 días se conservan, 27 se unen.
       expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 6, 8)), 5)).toEqual(new Date(Date.UTC(2026, 7, 5)));
-      expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 6, 9)), 5)).toEqual(new Date(Date.UTC(2026, 8, 5)));
+      expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 6, 9)), 5)).toEqual(new Date(Date.UTC(2026, 7, 5)));
+      expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 6, 1)), 30)).toEqual(new Date(Date.UTC(2026, 6, 30)));
+      expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 10, 28)), 5)).toEqual(new Date(Date.UTC(2026, 11, 5)));
+      expect(getFirstBillingPeriodEnd(new Date(Date.UTC(2026, 11, 28)), 5)).toEqual(new Date(Date.UTC(2027, 0, 5)));
     });
 
     it('encadena siempre al dia de corte', () => {
@@ -1548,13 +1658,11 @@ describe('Business Rules', () => {
       expect(getNextBillingPeriodEnd(new Date(Date.UTC(2026, 2, 30)), 29)).toEqual(new Date(Date.UTC(2026, 3, 29)));
     });
 
-    it('al cambiar el día de corte el ciclo de transición no dura menos de un mes', () => {
-      // Corte de 20 a 5: terminaría en 16 días, se extiende al corte siguiente.
-      expect(getNextBillingPeriodEnd(new Date(Date.UTC(2026, 7, 20)), 5)).toEqual(new Date(Date.UTC(2026, 9, 5)));
-      // Corte de 5 a 20: el primer corte posterior al mes ya cumple la duración mínima.
+    it('al cambiar el día de corte el ciclo de transición termina en el mes siguiente', () => {
+      expect(getNextBillingPeriodEnd(new Date(Date.UTC(2026, 7, 20)), 5)).toEqual(new Date(Date.UTC(2026, 8, 5)));
       expect(getNextBillingPeriodEnd(new Date(Date.UTC(2026, 7, 5)), 20)).toEqual(new Date(Date.UTC(2026, 8, 20)));
-      // Corte de 5 a 4: 30 días, sin extensión.
       expect(getNextBillingPeriodEnd(new Date(Date.UTC(2026, 7, 5)), 4)).toEqual(new Date(Date.UTC(2026, 8, 4)));
+      expect(getNextBillingPeriodEnd(new Date(Date.UTC(2026, 10, 20)), 5)).toEqual(new Date(Date.UTC(2026, 11, 5)));
     });
   });
 
@@ -1577,6 +1685,27 @@ describe('Business Rules', () => {
       expect(result.startDate.getUTCMonth()).toBe(5);
       expect(result.endDate.getUTCDate()).toBe(5);
       expect(result.endDate.getUTCMonth()).toBe(6);
+    });
+
+    it('abre el nuevo ciclo en el último día de febrero cuando el corte configurado no existe', () => {
+      for (const [year, lastDay] of [[2026, 28], [2028, 29]]) {
+        const result = getBillingPeriodRange(new Date(Date.UTC(year, 1, lastDay)), 30);
+        expect(result.startDate).toEqual(new Date(Date.UTC(year, 1, lastDay)));
+        expect(result.endDate).toEqual(new Date(Date.UTC(year, 2, 30)));
+        expect(result.periodLabel).toBe('Febrero - Marzo');
+
+        const previous = getBillingPeriodRange(new Date(Date.UTC(year, 1, lastDay - 1)), 30);
+        expect(previous.startDate).toEqual(new Date(Date.UTC(year, 0, 30)));
+        expect(previous.endDate).toEqual(result.startDate);
+        expect(previous.periodLabel).toBe('Enero - Febrero');
+      }
+    });
+
+    it('ajusta enero después del último día de diciembre y conserva el año correcto', () => {
+      const result = getBillingPeriodRange(new Date(Date.UTC(2027, 0, 2)), 5);
+      expect(result.startDate).toEqual(new Date(Date.UTC(2026, 11, 5)));
+      expect(result.endDate).toEqual(new Date(Date.UTC(2027, 0, 5)));
+      expect(result.periodLabel).toBe('Diciembre - Enero');
     });
   });
 });
