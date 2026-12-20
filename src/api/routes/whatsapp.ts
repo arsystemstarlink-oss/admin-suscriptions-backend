@@ -29,7 +29,7 @@ import { UNASSIGNED_WHATSAPP_ID } from '../../infrastructure/whatsapp-configurat
 import { isSuperAdmin } from '../../domain/auth-context';
 import { resolveTemplateForSend } from '../../infrastructure/whatsapp-setup';
 import { BusinessError, WhatsAppMessage, Organization, MessageStatus } from '../../domain/entities';
-import { createId } from '../../domain/business-rules';
+import { createId, isPeriodPastDue } from '../../domain/business-rules';
 import { authenticateAdmin } from '../middleware/auth';
 import { requireWritablePlan } from '../middleware/organization-plan-access';
 import { getAuth, requireOrganizationId } from '../middleware/tenant';
@@ -315,8 +315,16 @@ async function buildSubscriptionConsultation(
         .filter((period) => period.paidAt)
         .sort((a, b) => b.paidAt!.getTime() - a.paidAt!.getTime())[0]
       ?? paidPeriods.sort((a, b) => b.endDate.getTime() - a.endDate.getTime())[0];
+    const now = new Date();
     const unpaidPeriods = subscriptionPeriods
       .filter((period) => period.status === 'OVERDUE' || period.status === 'PENDING')
+      .map((period) => ({
+        ...period,
+        status: period.status === 'OVERDUE' ||
+          (period.status === 'PENDING' && isPeriodPastDue(period.endDate, now))
+          ? 'OVERDUE' as const
+          : 'PENDING' as const,
+      }))
       .sort((a, b) => b.endDate.getTime() - a.endDate.getTime());
     const totalUnpaid = unpaidPeriods.reduce((sum, period) => sum + period.amount, 0);
     const overdueCount = unpaidPeriods.filter((period) => period.status === 'OVERDUE').length;

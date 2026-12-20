@@ -472,6 +472,45 @@ describe('flujos de consistencia', () => {
       }
     });
 
+    it('consulta acumula todos los períodos vencidos y pendientes', async () => {
+      fake.seed('billingPeriods', { ...period, status: 'PAID' });
+      fake.seed('billingPeriods', {
+        ...period,
+        id: 'period_overdue',
+        periodLabel: 'Oct - Nov',
+        startDate: new Date(Date.UTC(2026, 9, 27)),
+        endDate: new Date(Date.UTC(2026, 10, 27)),
+        amount: 120,
+        status: 'OVERDUE',
+      });
+      fake.seed('billingPeriods', {
+        ...period,
+        id: 'period_pending',
+        periodLabel: 'Nov - Dic',
+        startDate: new Date(Date.UTC(2026, 10, 27)),
+        endDate: new Date(Date.UTC(2026, 11, 27)),
+        amount: 120,
+        status: 'PENDING',
+      });
+      const sendMessage = jest.spyOn(whatsappService, 'sendMessage').mockResolvedValue('SM_out_1');
+
+      try {
+        const response = await webhook('/consulta', 'SM_consulta');
+
+        expect(response.status).toBe(200);
+        expect(sendMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            body: expect.stringContaining(
+              'Saldo pendiente:* *USD 240,00* (1 vencido, 1 pendiente'
+            ),
+          }),
+          organization
+        );
+      } finally {
+        sendMessage.mockRestore();
+      }
+    });
+
     it('un estado atrasado no pisa uno más avanzado', async () => {
       fake.seed('whatsappMessages', message);
 
